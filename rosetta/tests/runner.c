@@ -34,6 +34,7 @@ int main(int argc, char **argv) {
     const char *aimg = NULL;
     const char *cmdtail = "";
     const char *screen = NULL;
+    const char *expect_text = NULL;
     uint64_t keys = 0;
     int key_after = 0;
     const char *image = NULL;
@@ -55,6 +56,8 @@ int main(int argc, char **argv) {
             key_after = atoi(argv[++i]);
         else if (!strcmp(argv[i], "--screen") && i + 1 < argc)
             screen = argv[++i];
+        else if (!strcmp(argv[i], "--expect-text") && i + 1 < argc)
+            expect_text = argv[++i];
         else if (!image) image = argv[i];
         else if (expect < 0) expect = strtol(argv[i], NULL, 0);
         else { fprintf(stderr, "extra arg: %s\n", argv[i]); return 2; }
@@ -89,12 +92,30 @@ int main(int argc, char **argv) {
 
     if (screen) host_dump_screen(hc, screen);
 
-    if (machine_exited(m) &&
-        (int)machine_exit_code(m) == (int)expect &&
-        rc == X86_STOP_EXIT) {
-        printf("PASS %-28s exit=%d\n", image, machine_exit_code(m));
-        machine_destroy(m); host_destroy(hc);
-        return 0;
+    {
+        int text_ok = 1;
+        if (expect_text && rc == X86_STOP_EXIT) {
+            size_t L = strlen(expect_text), i2, k;
+            text_ok = 0;
+            for (i2 = 0; i2 + L <= 80u * 25u && !text_ok; i2++) {
+                for (k = 0; k < L; k++)
+                    if (c->mem[0xB8000u + 2 * (i2 + k)] !=
+                        (uint8_t)expect_text[k])
+                        break;
+                if (k == L) text_ok = 1;
+            }
+        }
+        if (machine_exited(m) &&
+            (int)machine_exit_code(m) == (int)expect &&
+            rc == X86_STOP_EXIT && text_ok) {
+            printf("PASS %-28s exit=%d%s\n", image, machine_exit_code(m),
+                   expect_text ? " +screen-text" : "");
+            machine_destroy(m); host_destroy(hc);
+            return 0;
+        }
+        if (expect_text && !text_ok)
+            printf("note: screen text \"%s\" NOT found in B800\n",
+                   expect_text);
     }
 
     printf("FAIL %-28s stop=%s exited=%d exit=%d expect=%ld "

@@ -741,13 +741,23 @@ static int dir_max(dos *d, uint16_t dir_cl) {
 static void name_to_11(const char *n, char out[11]) {
     int i;
     memset(out, ' ', 11);
-    for (i = 0; i < 8 && n[i] && n[i] != '.' && n[i] != '\\'; i++)
+    for (i = 0; i < 8 && n[i] && n[i] != '.' && n[i] != '\\'; i++) {
+        if (n[i] == '*') {            /* DOS: '*' fills the field with '?' */
+            while (i < 8) out[i++] = '?';
+            break;
+        }
         out[i] = (char)toupper((unsigned char)n[i]);
+    }
     {
         const char *dot = strchr(n, '.');
         if (dot)
-            for (i = 0; i < 3 && dot[1 + i] && dot[1 + i] != '\\'; i++)
+            for (i = 0; i < 3 && dot[1 + i] && dot[1 + i] != '\\'; i++) {
+                if (dot[1 + i] == '*') {
+                    while (i < 3) out[8 + i++] = '?';
+                    break;
+                }
                 out[8 + i] = (char)toupper((unsigned char)dot[1 + i]);
+            }
     }
 }
 
@@ -1037,16 +1047,44 @@ static void put_dta(dos *d, const char *name, uint32_t size, uint8_t attr,
     pw(d->c, d->dta_seg, d->dta_off, raw, 43);
 }
 
+/* host dirent "NAME.EXT" -> raw 11-byte field for match11 */
+static void name_str_to_11(const char *s, uint8_t out[11]) {
+    const char *dot = strchr(s, '.');
+    size_t nl, el;
+    int i;
+    memset(out, ' ', 11);
+    nl = dot ? (size_t)(dot - s) : strlen(s);
+    if (nl > 8) nl = 8;
+    for (i = 0; i < (int)nl; i++)
+        out[i] = (uint8_t)toupper((unsigned char)s[i]);
+    if (dot) {
+        el = strlen(dot + 1);
+        if (el > 3) el = 3;
+        for (i = 0; i < (int)el; i++)
+            out[8 + i] = (uint8_t)toupper((unsigned char)dot[1 + i]);
+    }
+}
+
 static int find_fetch(dos *d, uint8_t attr, char *name, uint32_t *size,
                       uint8_t *eattr, uint16_t *date, uint16_t *time) {
     if (!d->find.active) return -1;
     if (d->find.kind == 2) {
+        for (;;) {
         hal_dirent de;
         int rc = (d->find.index == 0)
                      ? d->h->fs_find_first(d->h->ctx, d->find.hostpat, &de)
                      : d->h->fs_find_next(d->h->ctx, &de);
         d->find.index++;
         if (rc != 0) return -1;
+        /* same attribute rules as the FAT branch, then pattern filter */
+        if ((de.attr & 0x08) && !(attr & 0x08)) continue;
+        if ((de.attr & 0x10) && !(attr & 0x10)) continue;
+        if ((attr & 0x08) && !(de.attr & 0x10)) continue;
+        {
+            uint8_t n11[11];
+            name_str_to_11(de.name, n11);
+            if (!match11(d->find.pat, n11)) continue;
+        }
         {
             size_t n = strcspn(de.name, " ");
             if (n > 8) n = 8;
@@ -1066,6 +1104,7 @@ static int find_fetch(dos *d, uint8_t attr, char *name, uint32_t *size,
         *date = de.date;
         *time = de.time;
         return 0;
+        }
     }
     {
         int n = dir_max(d, d->find.dir_cluster);
@@ -1109,6 +1148,8 @@ static int find_start(dos *d, const char *path, uint8_t attr, int fcb_style) {
         d->find.kind = 1;
     } else {
         d->find.kind = 2;
+        name_to_11(p.fname, d->find.pat);
+        d->find.pat[11] = 0;
         snprintf(d->find.hostpat, sizeof d->find.hostpat, "%s", p.host);
     }
     d->find.drive = (uint8_t)p.drive;
@@ -1151,6 +1192,8 @@ static int find_start_fcb(dos *d, const uint8_t *fcb, uint8_t attr) {
     } else {
         char nm[13];
         d->find.kind = 2;
+        memcpy(d->find.pat, fcb + 1, 11);
+        d->find.pat[11] = 0;
         ent_to_str(fcb + 1, nm);
         snprintf(d->find.hostpat, sizeof d->find.hostpat, "%s%s%s",
                  p.host, p.host[0] ? "/" : "", nm);
@@ -2011,9 +2054,11 @@ redo:
     }
     case 0x09: {
         uint16_t off = dx;
+        uint32_t n = 0;
         for (;;) {
             uint8_t ch = pr8(c, c->seg[S_DS], off++);
-            if (ch == '$') break;
+            /* bounded: native loops consume no instruction budget */
+            if (ch == '$' || ++n > 0x10000u) break;
             bios_putc(d->b, ch);
         }
         return DOS_OK;

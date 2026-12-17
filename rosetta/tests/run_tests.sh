@@ -16,16 +16,19 @@ echo "== build mkfat12 =="
 $CC $CFLAGS -o build/mkfat12 mkfat12.c
 
 echo "== assemble .COM tests =="
-for t in exit0 exit42 int20 arith fileio readkey pspver execp fatrw; do
+for t in exit0 exit42 int20 arith fileio readkey pspver execp fatrw \
+         conout finds freesp ivec nested; do
     as --32 -o build/$t.o asm/$t.s
     ld -m elf_i386 -Ttext=0x100 --oformat binary \
        -o build/$t.com build/$t.o
     rm -f build/$t.o
 done
-# EXEC child (loaded by exec_parent, not run directly)
-as --32 -o build/child.o asm/exec_child.s
-ld -m elf_i386 -Ttext=0x100 --oformat binary -o build/child.com build/child.o
-rm -f build/child.o
+# nested-EXEC chain + EXEC child (loaded by parents, not run directly)
+for t in exec_child nest2 nest3; do
+    as --32 -o build/$t.o asm/$t.s
+    ld -m elf_i386 -Ttext=0x100 --oformat binary -o build/$t.com build/$t.o
+    rm -f build/$t.o
+done
 
 echo "== build MZ .EXE test =="
 as --32 -o build/mz43.o asm/mz43.s
@@ -45,7 +48,7 @@ fail=0
 run() {  # run <name[.ext]> <expect> [runner opts...]
     t=$1; expect=$2; shift 2
     case "$t" in *.*) img="build/$t" ;; *) img="build/$t.com" ;; esac
-    if ./build/runner --root . --aimg build/a.img \
+    if timeout 30 ./build/runner --root . --aimg build/a.img \
                       "$@" "$img" "$expect"; then
         :
     else
@@ -80,6 +83,17 @@ run execp 0
 
 # A: FAT12 create/write/read/delete round-trip
 run fatrw 0
+
+# console -> B800 text buffer
+run conout 0 --expect-text "ROSETTA!"
+# find first/next counts exactly 2
+run finds 2
+# free space on C: and A:
+run freesp 0
+# interrupt vector set/get round-trip
+run ivec 0
+# 3-level nested EXEC with return-code chain 77 -> 78 -> 0
+run nested 0
 
 echo
 if [ "$fail" -eq 0 ]; then echo "ALL TESTS PASSED"; else

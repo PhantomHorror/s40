@@ -826,12 +826,10 @@ static int exec_body(x86 *c, uint8_t op, int rep) {
             c->r[m.reg] = (uint16_t)(m.addr - base);
         }
         return 0;
-    case 0x8E: /* MOV Sw, Ev */
+    case 0x8E: /* MOV Sw, Ev (mod=11: rm is a general register source) */
         m = decode_modrm(c);
         if ((m.reg & 3) == S_CS) FAULT();
-        /* mod=11: rm selects a segment register (e.g. mov %cs,%ds) */
-        c->seg[m.reg & 3] = m.is_reg ? c->seg[m.rm & 3]
-                                     : rm_read16(c, &m);
+        c->seg[m.reg & 3] = rm_read16(c, &m);
         return 0;
     case 0x8F: /* POP Ev (grp1a) */
         m = decode_modrm(c);
