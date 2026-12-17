@@ -1619,6 +1619,7 @@ static int exec_alloc_and_load(dos *d, x86 *c, const char *path,
         uint16_t largest;
         int load_high_flag;
 
+        xf_seek(d, &f, 0);                    /* re-read header from 0 */
         if (xf_read(d, &f, hdr, 32) != 32) { xf_close(d, &f); return 11; }
         pages = rd16(hdr + 4);
         rle_count = rd16(hdr + 6);
@@ -1805,6 +1806,7 @@ static int do_overlay(dos *d, x86 *c, int apply_reloc, const char *path) {
     if (hdr[0] == 'M' || hdr[0] == 'Z') {
         uint16_t pages, rle_count, par_dir, rle_off;
         uint32_t load_bytes;
+        xf_seek(d, &f, 0);                    /* re-read header from 0 */
         if (xf_read(d, &f, hdr, 32) != 32) { xf_close(d, &f); return 11; }
         pages = rd16(hdr + 4);
         rle_count = rd16(hdr + 6);

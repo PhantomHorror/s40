@@ -23,6 +23,14 @@ for t in exit0 exit42 int20 arith fileio readkey pspver; do
     rm -f build/$t.o
 done
 
+echo "== build MZ .EXE test =="
+as --32 -o build/mz43.o asm/mz43.s
+ld -m elf_i386 -Ttext=0 -o build/mz43.elf build/mz43.o
+objcopy -O binary build/mz43.elf build/mz43.bin
+MARKER_OFF=$(objdump -t build/mz43.elf | awk '/ marker$/{print "0x"$1}')
+python3 mk_mz.py build/mz43.bin build/mz43.exe "$MARKER_OFF"
+rm -f build/mz43.o build/mz43.elf build/mz43.bin
+
 echo "== build A: FAT12 image =="
 ./build/mkfat12 build/a.img
 
@@ -30,10 +38,11 @@ echo "== build A: FAT12 image =="
 rm -f HELLO.TXT
 
 fail=0
-run() {  # run <com> <expect> [runner opts...]
+run() {  # run <name[.ext]> <expect> [runner opts...]
     t=$1; expect=$2; shift 2
+    case "$t" in *.*) img="build/$t" ;; *) img="build/$t.com" ;; esac
     if ./build/runner --root . --aimg build/a.img \
-                      "$@" "build/$t.com" "$expect"; then
+                      "$@" "$img" "$expect"; then
         :
     else
         fail=$((fail+1))
@@ -58,6 +67,9 @@ fi
 # blocked console read: key appears only after 3 input polls
 RK_A_BIT=20   # RK_A = 20 in rosetta_hal.h enum
 run readkey 97 --keys $((1 << RK_A_BIT)) --key-after 3
+
+# MZ executable: header parse + relocation
+run mz43.exe 43
 
 echo
 if [ "$fail" -eq 0 ]; then echo "ALL TESTS PASSED"; else
