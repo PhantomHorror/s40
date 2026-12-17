@@ -173,11 +173,14 @@ static uint16_t dos_time(bios *b) { uint16_t d, t; bios_datetime(b, &d, &t); ret
 
 /* ------------------------------------------------------ arenas (MCB) --- */
 
+/* MCB layout per MS-DOS 4.00 inc/arena.inc:
+ *   +0 signature, +1 owner (word), +3 size in paragraphs (word),
+ *   +6 reserved (3), +8 owner name (8) */
 static uint16_t mcb_size(dos *d, uint16_t m) {
-    return x86_read16(d->c, (uint32_t)m * 16 + 5);
+    return x86_read16(d->c, (uint32_t)m * 16 + 3);
 }
-static uint8_t mcb_owner(dos *d, uint16_t m) {
-    return x86_read8(d->c, (uint32_t)m * 16 + 1);
+static uint16_t mcb_owner(dos *d, uint16_t m) {
+    return x86_read16(d->c, (uint32_t)m * 16 + 1);
 }
 static int mcb_valid(dos *d, uint16_t m) {
     uint8_t s = x86_read8(d->c, (uint32_t)m * 16);
@@ -187,10 +190,11 @@ static void mcb_set(dos *d, uint16_t m, uint8_t sig, uint16_t owner, uint16_t si
     uint32_t p = (uint32_t)m * 16;
     int i;
     x86_write8(d->c, p, sig);
-    x86_write8(d->c, p + 1, (uint8_t)owner);
-    x86_write16(d->c, p + 5, size);
-    x86_write16(d->c, p + 2, 0);
-    x86_write8(d->c, p + 4, 0);
+    x86_write16(d->c, p + 1, owner);
+    x86_write16(d->c, p + 3, size);
+    x86_write8(d->c, p + 5, 0);
+    x86_write8(d->c, p + 6, 0);
+    x86_write8(d->c, p + 7, 0);
     for (i = 0; i < 8; i++) x86_write8(d->c, p + 8 + i, 0);
 }
 static uint16_t mcb_next(dos *d, uint16_t m) {
@@ -217,11 +221,15 @@ static int arena_alloc(dos *d, uint16_t req, uint16_t *out) {
         uint16_t sz = mcb_size(d, m);
         if (mcb_owner(d, m) == 0 && sz >= req) {
             if (sz >= (uint16_t)(req + 2)) {
-                mcb_set(d, m, x86_read8(c, (uint32_t)m * 16), (uint16_t)(m + 1), req);
-                mcb_set(d, (uint16_t)(m + req + 1), 'M', 0, (uint16_t)(sz - req - 1));
+                uint8_t osig = x86_read8(c, (uint32_t)m * 16);
+                /* first part always has a successor -> 'M';
+                 * remainder keeps the original end-of-chain signature */
+                mcb_set(d, m, 'M', (uint16_t)(m + 1), req);
+                mcb_set(d, (uint16_t)(m + req + 1), osig, 0,
+                        (uint16_t)(sz - req - 1));
             } else {
-                x86_write8(c, (uint32_t)m * 16, 'Z');
-                x86_write8(c, (uint32_t)m * 16 + 1, (uint8_t)(m + 1));
+                /* absorbed whole: owner only, signature untouched */
+                x86_write16(c, (uint32_t)m * 16 + 1, (uint16_t)(m + 1));
             }
             *out = (uint16_t)(m + 1);
             return 0;
@@ -255,7 +263,7 @@ static void coalesce(dos *d, uint16_t m) {
         if (!mcb_valid(d, m)) return;
         uint16_t sz = mcb_size(d, m), n = mcb_next(d, m);
         if (n <= m || !mcb_valid(d, n) || mcb_owner(d, n) != 0) break;
-        mcb_set(d, m, x86_read8(c, (uint32_t)m * 16), 0,
+        mcb_set(d, m, x86_read8(c, (uint32_t)n * 16), 0,
                 (uint16_t)(sz + mcb_size(d, n) + 1));
     }
     {                                           /* with previous */
@@ -265,7 +273,8 @@ static void coalesce(dos *d, uint16_t m) {
             uint16_t n = mcb_next(d, p);
             if (n == m) {
                 if (mcb_owner(d, p) == 0)
-                    mcb_set(d, p, 'M', 0, (uint16_t)(mcb_size(d, p) + mcb_size(d, m) + 1));
+                    mcb_set(d, p, x86_read8(c, (uint32_t)m * 16), 0,
+                            (uint16_t)(mcb_size(d, p) + mcb_size(d, m) + 1));
                 return;
             }
             if (n <= p) return;
@@ -278,7 +287,7 @@ static int arena_free(dos *d, uint16_t seg) {
     uint16_t m;
     if (mcb_of_block(d, seg, &m) != 0) return -1;
     if (mcb_owner(d, m) != seg) return -1;
-    mcb_set(d, m, 'M', 0, mcb_size(d, m));
+    mcb_set(d, m, x86_read8(d->c, (uint32_t)m * 16), 0, mcb_size(d, m));
     coalesce(d, m);
     return 0;
 }
@@ -293,8 +302,11 @@ static int arena_resize(dos *d, uint16_t seg, uint16_t newsize) {
     if (newsize < sz) {
         uint16_t rest = (uint16_t)(sz - newsize);
         if (rest >= 2) {
-            mcb_set(d, m, x86_read8(c, (uint32_t)m * 16), seg, newsize);
-            mcb_set(d, (uint16_t)(m + newsize + 1), 'M', 0, (uint16_t)(rest - 1));
+            uint8_t osig = x86_read8(c, (uint32_t)m * 16);
+            mcb_set(d, m, 'M', seg, newsize);
+            /* remainder ends where the block ended: keep 'Z' if it was last */
+            mcb_set(d, (uint16_t)(m + newsize + 1), osig, 0,
+                    (uint16_t)(rest - 1));
             coalesce(d, (uint16_t)(m + newsize + 1));
         }
         return 0;
@@ -307,12 +319,16 @@ static int arena_resize(dos *d, uint16_t seg, uint16_t newsize) {
         nsz = mcb_size(d, n);
         total = (uint32_t)sz + 1 + nsz;
         if (total < newsize) return -1;
-        if (total - newsize >= 2) {
-            mcb_set(d, m, 'M', seg, newsize);
-            mcb_set(d, (uint16_t)(m + newsize + 1), 'M', 0,
-                    (uint16_t)(total - newsize - 1));
-        } else {
-            mcb_set(d, m, 'M', seg, (uint16_t)total);
+        {
+            uint8_t nsig = x86_read8(c, (uint32_t)n * 16);
+            if (total - newsize >= 2) {
+                mcb_set(d, m, 'M', seg, newsize);
+                mcb_set(d, (uint16_t)(m + newsize + 1), nsig, 0,
+                        (uint16_t)(total - newsize - 1));
+            } else {
+                /* exact merge: ends where the consumed block ended */
+                mcb_set(d, m, nsig, seg, (uint16_t)total);
+            }
         }
     }
     return 0;
@@ -1750,11 +1766,13 @@ static int do_exec(dos *d, x86 *c, const char *path, const char *cmdtail) {
 
     if (rc != 0) return rc;                    /* frames untouched */
 
-    /* parent frame: [SP]=inner (to stub), [SP+6]=outer (to caller) */
-    pip  = x86_read16_seg(c, S_SS, (uint16_t)(c->r[R_SP] + 6));
-    pcs  = x86_read16_seg(c, S_SS, (uint16_t)(c->r[R_SP] + 8));
-    pflags = x86_read16_seg(c, S_SS, (uint16_t)(c->r[R_SP] + 0x0A));
-    c->r[R_SP] = (uint16_t)(c->r[R_SP] + 12);  /* consume both */
+    /* The hook intercepts E4 without pushing, so the only frame is the
+     * caller's INT 21h: [SP]=IP, [SP+2]=CS, [SP+4]=flags.  The stub's
+     * IRET (CF at E00E) delivers whatever frame we leave on the stack. */
+    pip  = x86_read16_seg(c, S_SS, c->r[R_SP]);
+    pcs  = x86_read16_seg(c, S_SS, (uint16_t)(c->r[R_SP] + 2));
+    pflags = x86_read16_seg(c, S_SS, (uint16_t)(c->r[R_SP] + 4));
+    c->r[R_SP] = (uint16_t)(c->r[R_SP] + 6);  /* consume it */
 
     if (d->depth >= 16) { /* should not happen (alloc would have failed) */ }
     f = &d->frame[d->depth];
@@ -1888,16 +1906,15 @@ static void do_exit(dos *d, x86 *c, uint8_t code) {
     }
     {
         struct execframe *f = &d->frame[--d->depth];
-        c->r[R_SP] = (uint16_t)(c->r[R_SP] + 6);  /* consume inner frame */
+        c->r[R_SP] = (uint16_t)(c->r[R_SP] + 6);  /* consume child's frame */
         c->r[R_AX] = f->ax; c->r[R_BX] = f->bx; c->r[R_CX] = f->cx;
         c->r[R_DX] = f->dx; c->r[R_SI] = f->si; c->r[R_DI] = f->di;
         c->r[R_BP] = f->bp;
         c->seg[S_DS] = f->ds;
         c->seg[S_ES] = f->es;
-        c->seg[S_CS] = f->cs;
         c->seg[S_SS] = f->ss;
-        c->ip = f->ip;
-        c->flags = f->flags;
+        /* IP/CS/flags stay untouched: control returns to the E4 stub and
+         * its IRET pops the rebuilt parent frame (f->ip/cs/flags). */
         /* rebuild the return frame for the stub's IRET */
         {
             uint16_t fsp = (uint16_t)(f->sp - 6);
@@ -3006,11 +3023,15 @@ redo:
         char tail[130];
         tail[0] = 0;
         read_gstr(c, c->seg[S_DS], dx, path, sizeof path);
-        /* exec parameter block at ES:BX */
+        /* EXEC parameter block, MS-DOS layout:
+         *   +0  environment segment (0 = inherit; we always inherit)
+         *   +2  command-tail offset, +4 command-tail segment (0:0 = none)
+         *   +6/+10 default FCBs (we build child FCBs from the tail instead,
+         *        matching exec.asm's PSP construction) */
         {
             uint32_t blk = gphys(c, S_ES, bx);
-            uint16_t tseg = x86_read16(c, blk);
             uint16_t toff = x86_read16(c, blk + 2);
+            uint16_t tseg = x86_read16(c, blk + 4);
             if (tseg || toff) {
                 uint8_t n = x86_read8(c, ((uint32_t)tseg << 4) + toff);
                 uint32_t i;
@@ -3443,7 +3464,7 @@ void dos_reset(dos *d) {
 
     /* memory arenas: [0x50 free][0x100 free to 0x9FFF] (conventional only) */
     mcb_set(d, ARENA_SYS0, 'M', 0, (uint16_t)(0x100 - ARENA_SYS0 - 1));
-    mcb_set(d, 0x0100, 'Z', 0, (uint16_t)(0xA000 - 0x0100));
+    mcb_set(d, 0x0100, 'Z', 0, (uint16_t)(0xA000 - 0x0100 - 1));
 
     /* default handles: CON/AUX/PRN */
     memset(d->sft, 0, sizeof d->sft);

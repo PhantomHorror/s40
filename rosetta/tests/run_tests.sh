@@ -16,12 +16,16 @@ echo "== build mkfat12 =="
 $CC $CFLAGS -o build/mkfat12 mkfat12.c
 
 echo "== assemble .COM tests =="
-for t in exit0 exit42 int20 arith fileio readkey pspver; do
+for t in exit0 exit42 int20 arith fileio readkey pspver execp fatrw; do
     as --32 -o build/$t.o asm/$t.s
     ld -m elf_i386 -Ttext=0x100 --oformat binary \
        -o build/$t.com build/$t.o
     rm -f build/$t.o
 done
+# EXEC child (loaded by exec_parent, not run directly)
+as --32 -o build/child.o asm/exec_child.s
+ld -m elf_i386 -Ttext=0x100 --oformat binary -o build/child.com build/child.o
+rm -f build/child.o
 
 echo "== build MZ .EXE test =="
 as --32 -o build/mz43.o asm/mz43.s
@@ -70,6 +74,12 @@ run readkey 97 --keys $((1 << RK_A_BIT)) --key-after 3
 
 # MZ executable: header parse + relocation
 run mz43.exe 43
+
+# EXEC 4Bh spawn + AH=4Dh return code
+run execp 0
+
+# A: FAT12 create/write/read/delete round-trip
+run fatrw 0
 
 echo
 if [ "$fail" -eq 0 ]; then echo "ALL TESTS PASSED"; else
