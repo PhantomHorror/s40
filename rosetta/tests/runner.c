@@ -1,0 +1,110 @@
+/* SPDX-License-Identifier: MIT */
+/*
+ * Host test runner: load a .COM/.EXE, run it, verify the exit code.
+ *
+ *   runner [opts] <image> <expected_exit>
+ *     --root DIR      C: root directory        (default: ./rootc)
+ *     --aimg FILE     A: FAT12 image           (default: ./a.img if present)
+ *     --cmdtail STR   command tail (default "")
+ *     --keys MASK     initial key mask (uint64)
+ *     --key-after N   keys visible only after N input polls (block test)
+ *     --screen FILE   dump final screen as PGM
+ */
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <inttypes.h>
+
+#include "../machine.h"
+#include "../host/hal_host.h"
+
+static const char *stop_name(int rc) {
+    switch (rc) {
+    case X86_STOP_NONE:   return "NONE";
+    case X86_STOP_HLT:    return "HLT";
+    case X86_STOP_BUDGET: return "TIMEOUT/BUDGET";
+    case X86_STOP_FAULT:  return "FAULT";
+    case X86_STOP_EXIT:   return "EXIT";
+    default:              return "?";
+    }
+}
+
+int main(int argc, char **argv) {
+    const char *root = "./rootc";
+    const char *aimg = NULL;
+    const char *cmdtail = "";
+    const char *screen = NULL;
+    uint64_t keys = 0;
+    int key_after = 0;
+    const char *image = NULL;
+    char imgpath[300];
+    long expect = -1;
+    int i, rc;
+    host_ctx *hc;
+    machine *m;
+    x86 *c;
+
+    for (i = 1; i < argc; i++) {
+        if (!strcmp(argv[i], "--root") && i + 1 < argc) root = argv[++i];
+        else if (!strcmp(argv[i], "--aimg") && i + 1 < argc) aimg = argv[++i];
+        else if (!strcmp(argv[i], "--cmdtail") && i + 1 < argc)
+            cmdtail = argv[++i];
+        else if (!strcmp(argv[i], "--keys") && i + 1 < argc)
+            keys = strtoull(argv[++i], NULL, 0);
+        else if (!strcmp(argv[i], "--key-after") && i + 1 < argc)
+            key_after = atoi(argv[++i]);
+        else if (!strcmp(argv[i], "--screen") && i + 1 < argc)
+            screen = argv[++i];
+        else if (!image) image = argv[i];
+        else if (expect < 0) expect = strtol(argv[i], NULL, 0);
+        else { fprintf(stderr, "extra arg: %s\n", argv[i]); return 2; }
+    }
+    if (!image || expect < 0) {
+        fprintf(stderr,
+                "usage: runner [opts] <image.com|exe> <expected_exit>\n");
+        return 2;
+    }
+
+    hc = host_create(root, aimg, 320, 240);
+    if (!hc) { fprintf(stderr, "host_create failed\n"); return 2; }
+    host_set_keys(hc, keys, key_after);
+
+    m = machine_create(host_hal(hc));
+    if (!m) { fprintf(stderr, "machine_create failed\n"); return 2; }
+    c = machine_cpu(m);
+
+    /* bare paths are host files -> C: (no drive prefix means A: in DOS) */
+    if (!(image[0] && image[1] == ':')) {
+        snprintf(imgpath, sizeof imgpath, "C:%s", image);
+        image = imgpath;
+    }
+    if (machine_load(m, image, cmdtail) != 0) {
+        fprintf(stderr, "FAIL load %s\n", image);
+        machine_destroy(m); host_destroy(hc);
+        return 1;
+    }
+
+    rc = machine_run(m, 10000);      /* 10 s safety cap */
+    c = machine_cpu(m);
+
+    if (screen) host_dump_screen(hc, screen);
+
+    if (machine_exited(m) &&
+        (int)machine_exit_code(m) == (int)expect &&
+        rc == X86_STOP_EXIT) {
+        printf("PASS %-28s exit=%d\n", image, machine_exit_code(m));
+        machine_destroy(m); host_destroy(hc);
+        return 0;
+    }
+
+    printf("FAIL %-28s stop=%s exited=%d exit=%d expect=%ld "
+           "AX=%04X BX=%04X CX=%04X DX=%04X SI=%04X DI=%04X "
+           "CS=%04X IP=%04X SP=%04X SS=%04X DS=%04X\n",
+           image, stop_name(rc), machine_exited(m),
+           machine_exited(m) ? machine_exit_code(m) : -1, expect,
+           c->r[R_AX], c->r[R_BX], c->r[R_CX], c->r[R_DX],
+           c->r[R_SI], c->r[R_DI],
+           c->seg[S_CS], c->ip, c->r[R_SP], c->seg[S_SS], c->seg[S_DS]);
+    machine_destroy(m); host_destroy(hc);
+    return 1;
+}
