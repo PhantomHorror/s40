@@ -301,6 +301,9 @@ static int arena_resize(dos *d, uint16_t seg, uint16_t newsize) {
     if (newsize == sz) return 0;
     if (newsize < sz) {
         uint16_t rest = (uint16_t)(sz - newsize);
+        if (getenv("ROSETTA_I21DBG"))
+            fprintf(stderr, "  resize shrink: m=%04x sz=%04x new=%04x rest=%04x\n",
+                    m, sz, newsize, rest);
         if (rest >= 2) {
             uint8_t osig = x86_read8(c, (uint32_t)m * 16);
             mcb_set(d, m, 'M', seg, newsize);
@@ -308,6 +311,13 @@ static int arena_resize(dos *d, uint16_t seg, uint16_t newsize) {
             mcb_set(d, (uint16_t)(m + newsize + 1), osig, 0,
                     (uint16_t)(rest - 1));
             coalesce(d, (uint16_t)(m + newsize + 1));
+            if (getenv("ROSETTA_I21DBG")) {
+                uint16_t r = (uint16_t)(m + newsize + 1);
+                fprintf(stderr, "  after shrink: rem@%04x sig=%02x owner=%04x sz=%04x next=%04x nsig=%02x\n",
+                        r, x86_read8(c, (uint32_t)r * 16), mcb_owner(d, r),
+                        mcb_size(d, r), mcb_next(d, r),
+                        x86_read8(c, (uint32_t)mcb_next(d, r) * 16));
+            }
         }
         return 0;
     }
@@ -315,6 +325,10 @@ static int arena_resize(dos *d, uint16_t seg, uint16_t newsize) {
         uint16_t n = mcb_next(d, m);
         uint16_t nsz;
         uint32_t total;
+        if (getenv("ROSETTA_I21DBG"))
+            fprintf(stderr, "  resize grow: m=%04x sz=%04x n=%04x valid=%d owner=%04x nsig=%02x\n",
+                    m, sz, n, mcb_valid(d, n), mcb_owner(d, n),
+                    x86_read8(c, (uint32_t)n * 16));
         if (!mcb_valid(d, n) || mcb_owner(d, n) != 0) return -1;
         nsz = mcb_size(d, n);
         total = (uint32_t)sz + 1 + nsz;
@@ -1579,17 +1593,24 @@ static uint16_t make_env(dos *d, x86 *c, uint16_t child_psp, uint16_t parent_psp
     uint32_t n = 0;
     uint16_t eseg = 0;
     uint16_t envparas;
-    uint16_t envpsp = (parent_psp == child_psp) ? 0 : pr16(c, parent_psp, 0x2C);
+    /* inherit only from a real parent PSP; the initial load (parent 0)
+     * and a program re-execing itself get the default environment */
+    uint16_t envpsp = (parent_psp == 0 || parent_psp == child_psp)
+                          ? 0
+                          : pr16(c, parent_psp, 0x2C);
     if (envpsp) {                              /* inherit parent environment */
         uint32_t i;
+        int term = 0;
         for (i = 0; i < 296; i++) {
             uint8_t b = pr8(c, (uint16_t)(envpsp + (i >> 4)), (uint16_t)(i & 15));
             buf[n++] = b;
-            if (b == 0 && n >= 2 && buf[n - 2] == 0) break;
+            if (b == 0 && n >= 2 && buf[n - 2] == 0) { term = 1; break; }
         }
+        if (!term) n = 0;                      /* malformed -> default below */
     } else {
         n = (uint32_t)sizeof default_env_bytes;
     }
+    if (n == 0) n = (uint32_t)sizeof default_env_bytes;
     envparas = (uint16_t)((n + 15) / 16);
     if (envparas == 0) envparas = 1;
     if (arena_alloc(d, envparas, &eseg) != 0) return 0;
@@ -1620,6 +1641,10 @@ static void free_env(dos *d, x86 *c, uint16_t child_psp) {
     coalesce(d, m);
 }
 
+/* Paragraphs kept free for the environment block + its MCB: default env
+ * is ~60 bytes, inherited env up to 296 bytes (19 paras) + 1 MCB. */
+#define ENV_RESERVE 32
+
 /* Build the parent frame values + consume both frames on success.
  * Returns 0 and fills *ff; -1 = allocation/format error (frames intact). */
 static int exec_alloc_and_load(dos *d, x86 *c, const char *path,
@@ -1647,6 +1672,8 @@ static int exec_alloc_and_load(dos *d, x86 *c, const char *path,
         uint32_t need = file_size + 0x100;
         uint32_t blkbytes;
         if (arena_largest(d, &largest) != 0) { xf_close(d, &f); return 8; }
+        if (largest <= ENV_RESERVE) { xf_close(d, &f); return 8; }
+        largest = (uint16_t)(largest - ENV_RESERVE); /* room for env + MCB */
         blkbytes = (uint32_t)largest * 16;
         if (blkbytes < need || need > 0x10000) { xf_close(d, &f); return 8; }
         if (arena_alloc(d, largest, &psp) != 0) { xf_close(d, &f); return 8; }
@@ -1705,11 +1732,16 @@ static int exec_alloc_and_load(dos *d, x86 *c, const char *path,
         if (load_high_flag) {
             req = (uint16_t)(image_paras + 0x10);
         } else {
-            uint16_t need_min = (uint16_t)(image_paras + 0x10 + minb);
-            uint16_t need_max = (uint16_t)(image_paras + 0x10 + maxb);
+            /* 32-bit: maxb=0xFFFF ("as much as possible") must not wrap */
+            uint32_t need_min = (uint32_t)image_paras + 0x10 + minb;
+            uint32_t need_max = (uint32_t)image_paras + 0x10 + maxb;
             if (largest < need_min) { xf_close(d, &f); return 8; }
-            req = (largest >= need_max) ? need_max : largest;
+            req = (largest >= need_max) ? (uint16_t)need_max : largest;
         }
+        if (largest > ENV_RESERVE)
+            req = (uint16_t)(req > largest - ENV_RESERVE
+                                 ? largest - ENV_RESERVE
+                                 : req);
         if (arena_alloc(d, req, &psp) != 0) { xf_close(d, &f); return 8; }
         {
             uint16_t m;
@@ -2017,6 +2049,19 @@ static int int21(dos *d, x86 *c) {
     uint8_t ah = (uint8_t)(c->r[R_AX] >> 8);
     uint8_t al = (uint8_t)c->r[R_AX];
     uint16_t dx = c->r[R_DX], bx = c->r[R_BX];
+
+    if (getenv("ROSETTA_I21DBG")) {
+        static int n;
+        if (n < 4000) {
+            n++;
+            fprintf(stderr, "i21 AH=%02x AX=%04x BX=%04x CX=%04x DX=%04x DS=%04x ES=%04x SI=%04x SP=%04x\n",
+                    (unsigned)(c->r[R_AX] >> 8), (unsigned)c->r[R_AX],
+                    (unsigned)c->r[R_BX], (unsigned)c->r[R_CX],
+                    (unsigned)c->r[R_DX], (unsigned)c->seg[S_DS],
+                    (unsigned)c->seg[S_ES], (unsigned)c->r[R_SI],
+                    (unsigned)c->r[R_SP]);
+        }
+    }
 
 redo:
     switch (ah) {
@@ -3056,9 +3101,15 @@ redo:
         return DOS_OK;
     case 0x4A:
         if (arena_resize(d, c->seg[S_ES], c->r[R_BX]) != 0) {
+            if (getenv("ROSETTA_I21DBG"))
+                fprintf(stderr, "  SETBLOCK FAIL es=%04x bx=%04x\n",
+                        (unsigned)c->seg[S_ES], (unsigned)c->r[R_BX]);
             set_err(c, ERR_NOMEM);
             return DOS_OK;
         }
+        if (getenv("ROSETTA_I21DBG"))
+            fprintf(stderr, "  SETBLOCK ok es=%04x bx=%04x\n",
+                    (unsigned)c->seg[S_ES], (unsigned)c->r[R_BX]);
         set_ok(c);
         return DOS_OK;
 
@@ -3338,7 +3389,7 @@ int dos_load_program(dos *d, x86 *c, const char *path, const char *cmdtail) {
     int rc = exec_alloc_and_load(d, c, path, cmdtail, 0,
                                  &psp, &ip, &cs, &ss, &sp);
     int k;
-    if (rc != 0) return -1;
+    if (rc != 0) { fprintf(stderr, "exec rc=%d path=%s\n", rc, path); return -1; }
     for (k = 0; k < 8; k++) c->r[k] = 0;
     c->seg[S_DS] = psp;
     c->seg[S_ES] = psp;
@@ -3356,6 +3407,27 @@ int dos_load_program(dos *d, x86 *c, const char *path, const char *cmdtail) {
     d->dta_seg = psp;
     d->dta_off = 0x80;
     d->ext_ax = 0;
+    if (getenv("ROSETTA_FSDBG")) {
+        uint16_t ev = pr16(c, psp, 0x2C);
+        uint8_t b[80];
+        int i;
+        for (i = 0; i < 80; i++) b[i] = pr8(c, (uint16_t)(ev + (i >> 4)), (uint16_t)(i & 15));
+        fprintf(stderr, "load psp=%04x env=%04x ip=%04x cs=%04x ss=%04x sp=%04x\n",
+                psp, ev, ip, cs, ss, sp);
+        {
+            uint16_t m = 0x50;
+            int steps = 0;
+            while (steps++ < 12 && mcb_valid(d, m)) {
+                fprintf(stderr, "  mcb@%04x sig=%c owner=%04x size=%04x next=%04x\n",
+                        m, x86_read8(d->c, (uint32_t)m * 16),
+                        mcb_owner(d, m), mcb_size(d, m), mcb_next(d, m));
+                m = mcb_next(d, m);
+            }
+        }
+        fprintf(stderr, "env bytes:");
+        for (i = 0; i < 40; i++) fprintf(stderr, " %02x", b[i]);
+        fprintf(stderr, "\n");
+    }
     return 0;
 }
 
@@ -3537,7 +3609,7 @@ void dos_reset(dos *d) {
     d->ext_ax = 0;
     d->ext_class = d->ext_action = d->ext_loc = 0;
     d->temp_counter = 0;
-    d->cur_drive = 0;
+    d->cur_drive = 2;          /* boot drive = C: (like a hard-disk DOS) */
     d->cwd[0][0] = 0;
     d->cwd[1][0] = 0;
     d->bpb_ok = 0;

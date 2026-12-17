@@ -35,6 +35,7 @@ int main(int argc, char **argv) {
     const char *cmdtail = "";
     const char *screen = NULL;
     const char *expect_text = NULL;
+    int dump_text = 0;
     uint64_t keys = 0;
     int key_after = 0;
     const char *image = NULL;
@@ -58,6 +59,8 @@ int main(int argc, char **argv) {
             screen = argv[++i];
         else if (!strcmp(argv[i], "--expect-text") && i + 1 < argc)
             expect_text = argv[++i];
+        else if (!strcmp(argv[i], "--dump-text"))
+            dump_text = 1;
         else if (!image) image = argv[i];
         else if (expect < 0) expect = strtol(argv[i], NULL, 0);
         else { fprintf(stderr, "extra arg: %s\n", argv[i]); return 2; }
@@ -81,16 +84,34 @@ int main(int argc, char **argv) {
         snprintf(imgpath, sizeof imgpath, "C:%s", image);
         image = imgpath;
     }
-    if (machine_load(m, image, cmdtail) != 0) {
-        fprintf(stderr, "FAIL load %s\n", image);
-        machine_destroy(m); host_destroy(hc);
-        return 1;
+    {
+        int lrc = machine_load(m, image, cmdtail);
+        if (lrc != 0) {
+            fprintf(stderr, "FAIL load %s (rc=%d)\n", image, lrc);
+            machine_destroy(m); host_destroy(hc);
+            return 1;
+        }
     }
 
     rc = machine_run(m, 10000);      /* 10 s safety cap */
     c = machine_cpu(m);
 
     if (screen) host_dump_screen(hc, screen);
+    if (dump_text) {
+        int row, col;
+        for (row = 0; row < 25; row++) {
+            char line[81];
+            for (col = 0; col < 80; col++) {
+                uint8_t ch = c->mem[0xB8000u + 2 * (row * 80 + col)];
+                line[col] = (ch >= 32 && ch < 127) ? (char)ch : ' ';
+            }
+            line[80] = 0;
+            /* trim trailing blanks */
+            for (col = 79; col >= 0 && line[col] == ' '; col--) ;
+            line[col + 1] = 0;
+            if (line[0]) printf("| %s\n", line);
+        }
+    }
 
     {
         int text_ok = 1;

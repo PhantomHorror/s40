@@ -5,6 +5,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 #include <stdint.h>
 #include <fcntl.h>
 #include <unistd.h>
@@ -117,12 +118,92 @@ static int resolve(host_ctx *hc, const char *path, char *out, size_t cap) {
     return 0;
 }
 
+/* Walk a path component-by-component, matching names case-insensitively:
+ * DOS programs open UPPERCASE names ("USA-MS.IDX") while the staged host
+ * files keep their original case. Returns 0 with the real path in out. */
+static int join1(char *dst, size_t cap, const char *base, const char *comp) {
+    int n;
+    if (!base[0])
+        n = snprintf(dst, cap, "%s", comp);
+    else if (!strcmp(base, "/"))
+        n = snprintf(dst, cap, "/%s", comp);
+    else
+        n = snprintf(dst, cap, "%s/%s", base, comp);
+    return (n > 0 && n < (int)cap) ? 0 : -1;
+}
+
+static int fold_path(const char *full, char *out, size_t cap) {
+    char work[600], base[600], cand[600];
+    char *comp[64];
+    int nc = 0, i;
+    char *s;
+    struct stat st;
+
+    if (!full || strlen(full) >= sizeof work) return -1;
+    memcpy(work, full, strlen(full) + 1);
+    s = work;
+    while (*s && nc < 64) {
+        while (*s == '/') s++;
+        if (!*s) break;
+        comp[nc++] = s;
+        while (*s && *s != '/') s++;
+        if (*s) *s++ = 0;
+    }
+    base[0] = 0;
+    if (full[0] == '/') strcpy(base, "/");
+    for (i = 0; i < nc; i++) {
+        if (join1(cand, sizeof cand, base, comp[i]) != 0) return -1;
+        if (stat(cand, &st) == 0) {               /* exact match */
+            snprintf(base, sizeof base, "%s", cand);
+            continue;
+        }
+        {                                        /* case-insensitive scan */
+            char parent[600];
+            DIR *d;
+            struct dirent *de;
+            int found = 0;
+            if (!base[0])
+                snprintf(parent, sizeof parent, ".");
+            else if (!strcmp(base, "/"))
+                snprintf(parent, sizeof parent, "/");
+            else
+                snprintf(parent, sizeof parent, "%s", base);
+            d = opendir(parent);
+            if (!d) return -1;
+            while ((de = readdir(d)) != NULL) {
+                if (strcasecmp(de->d_name, comp[i]) == 0) {
+                    if (join1(cand, sizeof cand, base, de->d_name) == 0) {
+                        snprintf(base, sizeof base, "%s", cand);
+                        found = 1;
+                    }
+                    break;
+                }
+            }
+            closedir(d);
+            if (!found) return -1;
+        }
+    }
+    if (!base[0]) snprintf(base, sizeof base, ".");
+    if (strlen(base) >= cap) return -1;
+    snprintf(out, cap, "%s", base);
+    return 0;
+}
+
+/* Resolve full to its real host casing when it exists (else keep as-is:
+ * O_CREAT paths create the leaf with the name the guest typed). */
+static void fold_existing(char *full, size_t cap) {
+    char real[600];
+    if (fold_path(full, real, sizeof real) == 0)
+        snprintf(full, cap, "%s", real);
+}
+
 static int h_fs_open(void *ctx, const char *path, int mode) {
     host_ctx *hc = (host_ctx *)ctx;
     char full[600];
     int flags = (mode & 1) ? O_RDWR : O_RDONLY;
     int i, fd;
     if (resolve(hc, path, full, sizeof full) != 0) return -1;
+    fold_existing(full, sizeof full);
     if (mode & 2) flags |= O_CREAT;
     if (mode & 4) flags |= O_TRUNC;
     if ((mode & 6) == 2) flags |= O_EXCL;      /* create && !trunc */
@@ -197,6 +278,7 @@ static int h_fs_unlink(void *ctx, const char *path) {
     host_ctx *hc = (host_ctx *)ctx;
     char full[600];
     if (resolve(hc, path, full, sizeof full) != 0) return -1;
+    fold_existing(full, sizeof full);
     return unlink(full);
 }
 
@@ -204,6 +286,7 @@ static int h_fs_mkdir(void *ctx, const char *path) {
     host_ctx *hc = (host_ctx *)ctx;
     char full[600];
     if (resolve(hc, path, full, sizeof full) != 0) return -1;
+    fold_existing(full, sizeof full);
     return mkdir(full, 0755);
 }
 
@@ -219,6 +302,8 @@ static int h_fs_rename(void *ctx, const char *from, const char *to) {
     char a[600], b[600];
     if (resolve(hc, from, a, sizeof a) != 0) return -1;
     if (resolve(hc, to, b, sizeof b) != 0) return -1;
+    fold_existing(a, sizeof a);
+    fold_existing(b, sizeof b);
     return rename(a, b);
 }
 
@@ -283,6 +368,7 @@ static int h_fs_find_first(void *ctx, const char *pattern,
         snprintf(dirpath, sizeof dirpath, ".");
     }
     if (resolve(hc, dirpath, resolved, sizeof resolved) != 0) return -1;
+    fold_existing(resolved, sizeof resolved);
     for (i = 0; i < HOST_MAX_DIRS; i++)
         if (!hc->find_dir[i]) { slot = i; break; }
     if (slot < 0) return -1;
