@@ -4,7 +4,9 @@
 SDK's documented ARM GNU, LLVM, Java 8, legacy compiler, S40 classes and
 ProGuard dependencies (see `docs/building.md`). No JAR has been built or
 executed on RM-217 for this adapter. **Do not treat this as a finished port or
-rely on it for important data.**
+rely on it for important data.** The manifest targets MIDP 2.0 and CLDC 1.1;
+that metadata alone does not establish handset compatibility. Transfer the
+matching `S40Rosetta.jar` and `S40Rosetta.jad` from the same build together.
 
 The prototype expects `E:\ROSETTA\COMMAND.COM`; optional `E:\ROSETTA\A.IMG`
 is a writable sector image for DOS A:. DOS C: maps beneath `E:\ROSETTA\` via
