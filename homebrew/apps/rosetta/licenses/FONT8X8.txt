@@ -1,0 +1,4 @@
+Rosetta includes font8x8_basic, an 8x8 monochrome bitmap font by Daniel
+Hepper, based on public-domain VGA fonts by Marcel Sondaar and IBM.
+The font's upstream notice identifies it as public domain.
+See rosetta/third_party/font8x8/font8x8_basic.h for the source notice.
