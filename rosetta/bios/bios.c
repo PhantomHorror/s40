@@ -797,6 +797,61 @@ static const uint16_t ega16_565[16] = {
     0x8410, 0x841F, 0x9FF0, 0x9FFF, 0xFA68, 0xFA7F, 0xFFE0, 0xFFFF
 };
 
+/* Present long guest text rows as multiple full-width 8-pixel lines. This
+ * is a view of B800 memory, not a mutation of DOS's 80-column layout. Empty
+ * trailing portions do not consume extra display rows. */
+static void present_wrapped_text(bios *b, uint16_t *fb, int w, int h) {
+    int starts[25], counts[25], glyph_y[16];
+    int columns = w >> 3, cell_h = h / b->rows;
+    int rows, crow, ccol, display_rows = 0, cursor_line = -1, top = 0;
+    int r, c, n, y, x;
+    uint32_t base = text_phys(b);
+    if (columns > b->cols) columns = b->cols;
+    if (cell_h < 8) cell_h = 8;
+    if (cell_h > 16) cell_h = 16;
+    rows = h / cell_h;
+    for (y = 0; y < cell_h; y++) glyph_y[y] = y * 8 / cell_h;
+    cursor_get(b, &crow, &ccol);
+    for (r = 0; r < b->rows; r++) {
+        int last = -1;
+        for (c = 0; c < b->cols; c++) {
+            uint32_t a = base + (uint32_t)(r * b->cols + c) * 2;
+            uint8_t ch = b->c->mem[a], attr = b->c->mem[a + 1];
+            if ((ch && ch != ' ') || (attr & 0x70)) last = c;
+        }
+        if (r == crow && ccol >= 0 && ccol < b->cols && ccol > last)
+            last = ccol;
+        starts[r] = display_rows;
+        counts[r] = last < 0 ? 1 : last / columns + 1;
+        display_rows += counts[r];
+    }
+    if (crow >= 0 && crow < b->rows && ccol >= 0 && ccol < b->cols)
+        cursor_line = starts[crow] + ccol / columns;
+    if (cursor_line >= rows) top = cursor_line - rows + 1;
+    for (y = 0; y < h; y++)
+        for (x = 0; x < w; x++) fb[y * w + x] = 0;
+    for (r = 0; r < b->rows; r++) for (n = 0; n < counts[r]; n++) {
+        int line = starts[r] + n - top;
+        if (line < 0 || line >= rows) continue;
+        for (c = 0; c < columns && n * columns + c < b->cols; c++) {
+            uint32_t a = base + (uint32_t)(r * b->cols + n * columns + c) * 2;
+            uint8_t ch = b->c->mem[a], attr = b->c->mem[a + 1];
+            const uint8_t *glyph = (const uint8_t *)font8x8_basic[ch & 0x7f];
+            uint16_t fg = ega16_565[attr & 15], bg = ega16_565[(attr >> 4) & 7];
+            for (y = 0; y < cell_h; y++) {
+                uint16_t *dst = fb + (line * cell_h + y) * w + c * 8;
+                uint8_t bits = glyph[glyph_y[y]];
+                for (x = 0; x < 8; x++) dst[x] = (bits & (1u << x)) ? fg : bg;
+            }
+        }
+    }
+    if (cursor_line >= top && cursor_line < top + rows) {
+        int cy = (cursor_line - top + 1) * cell_h - 1;
+        int cx = (ccol % columns) * 8;
+        for (x = 0; x < 8; x++) fb[cy * w + cx + x] = 0xffff;
+    }
+}
+
 void bios_present(bios *b) {
     rosetta_hal *h = b->h;
     int W, H, x, y;
@@ -819,13 +874,15 @@ void bios_present(bios *b) {
             yerr += 200;
             while (yerr >= H) { yerr -= H; sy++; }
         }
+    } else if (h->fit_text == ROSETTA_TEXT_WRAP && W >= 8 && H >= 8) {
+        present_wrapped_text(b, fb, W, H);
     } else {
         /* Narrow profiles may fit all 80 columns with compressed glyphs.
          * Otherwise keep 8-pixel cells and pan to follow the cursor. */
         int cell_w = 8, vis_cols, vis_rows = H >> 3;
         int crow, ccol, pan = 0, rowpan = 0, i;
         uint8_t masks[8];
-        if (h->fit_text && W >= b->cols && W < b->cols * 8)
+        if (h->fit_text == ROSETTA_TEXT_FIT && W >= b->cols && W < b->cols * 8)
             cell_w = W / b->cols;
         vis_cols = W / cell_w;
         /* Upstream font8x8 stores its leftmost pixel in bit zero. When

@@ -51,7 +51,7 @@ int main(void) {
     /* The bar's T glyph (0x3f) must begin on the left, not be mirrored. */
     assert(panel[280*240] == 0xffff && panel[280*240+5] == 0xffff);
     assert(panel[280*240+6] == 0x2104 && panel[280*240+7] == 0x2104);
-    assert(h->fit_text);
+    assert(h->fit_text == ROSETTA_TEXT_WRAP);
     event('2'); h->input_poll(h->ctx); assert(!h->key_read(h->ctx,&k));
     now=800; h->input_poll(h->ctx); assert(h->key_read(h->ctx,&k) && k==0x1e61);
     event(S40_KEYCODE_SOFT_LEFT); event(S40_KEYCODE_SELECT); h->input_poll(h->ctx);
@@ -60,6 +60,14 @@ int main(void) {
     for(i=0;i<7;i++) event(S40_KEYCODE_RIGHT);
     event(S40_KEYCODE_SELECT); event(S40_KEYCODE_DOWN); event(S40_KEYCODE_SELECT);
     h->input_poll(h->ctx); assert(h->key_read(h->ctx,&k) && k==0x1709);
+    /* View toggle: keyboard row 4, V after Escape. Changes presentation
+     * only and must not emit a guest keystroke. */
+    for(i=0;i<3;i++) event(S40_KEYCODE_DOWN);
+    for(i=0;i<3;i++) event(S40_KEYCODE_RIGHT);
+    event(S40_KEYCODE_SELECT); h->input_poll(h->ctx);
+    assert(h->fit_text == ROSETTA_TEXT_FIT && !h->key_read(h->ctx,&k));
+    event(S40_KEYCODE_SELECT); h->input_poll(h->ctx);
+    assert(h->fit_text == ROSETTA_TEXT_WRAP && !h->key_read(h->ctx,&k));
     event(S40_KEYCODE_SOFT_LEFT); h->input_poll(h->ctx);
     fd=h->fs_open(h->ctx,"COMMAND.COM",0); assert(fd==1 && opened_flags==0);
     assert(opened_path[0]=='E' && opened_path[1]==':' && opened_path[11]=='C');

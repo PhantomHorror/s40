@@ -2,8 +2,9 @@
 
 `bash homebrew/build.sh rosetta` selects the firmware-hosted app. It needs the
 SDK's documented ARM GNU, LLVM, Java 8, legacy compiler, S40 classes and
-ProGuard dependencies (see `docs/building.md`). No JAR has been built or
-executed on RM-217 for this adapter. **Do not treat this as a finished port or
+ProGuard dependencies (see `docs/building.md`). An earlier build reached the
+COMMAND.COM prompt on an RM-217; the current build and its other features have
+not been fully validated on hardware. **Do not treat this as a finished port or
 rely on it for important data.** The manifest targets MIDP 2.0 and CLDC 1.1;
 that metadata alone does not establish handset compatibility. Transfer the
 matching `S40Rosetta.jar` and `S40Rosetta.jad` from the same build together.
@@ -17,12 +18,15 @@ JAR. `rosetta/tests/build_cmdcom.sh` builds the latter from repository sources.
 * Soft left toggles the on-screen keyboard; soft right rotates. Landscape
   renders a 320x200 guest viewport and a 40-pixel bar onto the 240x320 panel
   with a software rotation; portrait renders a 240x280 viewport plus the bar.
-  Text mode compresses the 80-column screen to fit; characters are narrower,
-  especially in portrait. Graphics mode remains 320x200 in landscape.
+  By default, text uses full-width glyphs and long DOS rows wrap on screen;
+  portrait uses taller cells. This changes the view, not DOS's screen memory.
+  Programs that rely on exact screen positions can use the compressed
+  80-column view instead. Graphics mode remains 320x200 in landscape.
 * Without the keyboard, D-pad supplies PC arrows, center supplies Enter, `#`
   supplies Backspace and digits use multi-tap (commit after 750 ms). In the
   keyboard, use D-pad and center; `_` is Space, E Enter, B Backspace, X Escape,
-  ^ Ctrl and @ Alt. Ctrl/Alt are one-shot and change the emitted BIOS key word;
+  V switches between wrapped and compressed text views, ^ Ctrl and @ Alt.
+  Ctrl/Alt are one-shot and change the emitted BIOS key word;
   they do **not** yet emulate physical modifier make/break or BIOS shift-state
   flags, so programs that inspect modifier state may not work.
 * The current SDK firmware bindings have no directory enumeration or rmdir.

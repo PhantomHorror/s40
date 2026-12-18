@@ -84,6 +84,45 @@ int main(void) {
     x86_write16(c, 0xb8000 + 79 * 2, 0x4020); bios_present(b);
     CHECK(fb[237] == 0xf800 && fb[239] == 0xf800);
     machine_destroy(m); host_destroy(h);
+
+    /* Full-size landscape glyphs: guest columns 40..79 wrap to a second
+     * displayed row without changing the underlying 80-column buffer. */
+    h = host_create(".", NULL, 320, 200); CHECK(h);
+    m = machine_create(host_hal(h)); CHECK(m);
+    c = machine_cpu(m); b = machine_bios(m);
+    host_hal(h)->fit_text = ROSETTA_TEXT_WRAP;
+    x86_write16(c, 0xb8000 + 40 * 2, 0x0f43);
+    x86_write16(c, 0xb8000 + 79 * 2, 0x4020);
+    x86_write16(c, 0xb8000 + 80 * 2, 0x0f43);
+    bios_present(b); fb = host_framebuffer(h, &w, &height);
+    CHECK(fb[10 * w] == 0xffff && fb[10 * w + 1] == 0xffff && fb[10 * w + 6] == 0);
+    CHECK(fb[8 * w + 312] == 0xf800 && fb[8 * w + 319] == 0xf800);
+    CHECK(fb[18 * w] == 0xffff); /* next guest row follows wrapped line */
+    CHECK(x86_read16(c, 0xb8000 + 40 * 2) == 0x0f43);
+    c->r[R_AX] = 0x0200; c->r[R_BX] = 0; c->r[R_DX] = 79;
+    bios_int(b, c, 0xe0); bios_present(b);
+    CHECK(fb[15 * w + 312] == 0xffff && fb[15 * w + 319] == 0xffff);
+    /* Following the cursor at the bottom scrolls the *view*, not B800. */
+    c->r[R_AX] = 0x0200; c->r[R_BX] = 0; c->r[R_DX] = 0x184f;
+    bios_int(b, c, 0xe0); bios_present(b);
+    CHECK(fb[199 * w + 312] == 0xffff && fb[199 * w + 319] == 0xffff);
+    CHECK(x86_read16(c, 0xb8000 + 40 * 2) == 0x0f43);
+    machine_destroy(m); host_destroy(h);
+
+    /* Portrait uses taller 8x11 cells and wraps after 30 columns. */
+    h = host_create(".", NULL, 240, 280); CHECK(h);
+    m = machine_create(host_hal(h)); CHECK(m);
+    c = machine_cpu(m); b = machine_bios(m);
+    host_hal(h)->fit_text = ROSETTA_TEXT_WRAP;
+    x86_write16(c, 0xb8000 + 30 * 2, 0x0f43);
+    x86_write16(c, 0xb8000 + 60 * 2, 0x0f43);
+    bios_present(b); fb = host_framebuffer(h, &w, &height);
+    CHECK(fb[14 * w] == 0xffff && fb[14 * w + 1] == 0xffff && fb[14 * w + 6] == 0);
+    CHECK(fb[25 * w] == 0xffff && fb[25 * w + 1] == 0xffff);
+    c->r[R_AX] = 0x0200; c->r[R_BX] = 0; c->r[R_DX] = 79;
+    bios_int(b, c, 0xe0); bios_present(b);
+    CHECK(fb[32 * w + 152] == 0xffff && fb[32 * w + 159] == 0xffff);
+    machine_destroy(m); host_destroy(h);
     puts("PASS BIOS input/video regressions");
     return 0;
 }

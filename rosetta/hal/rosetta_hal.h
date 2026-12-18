@@ -38,6 +38,9 @@ enum {
     RK_COUNT
 };
 
+/* Text display policies. WRAP changes presentation only, not guest memory. */
+enum { ROSETTA_TEXT_PAN = 0, ROSETTA_TEXT_FIT = 1, ROSETTA_TEXT_WRAP = 2 };
+
 /* One directory entry reported by fs_find_first/fs_find_next.
  * name: host-style file name (no path), possibly long; DOS filters it
  * against 8.3 patterns itself.  attr: bit0 read-only, bit4 directory. */
@@ -104,8 +107,7 @@ typedef struct rosetta_hal {
      * repeated keystrokes and punctuation from virtual keyboards. */
     int (*key_read)(void *ctx, uint16_t *key);
 
-    /* When nonzero, compress text cells horizontally to fit all guest
-     * columns when the surface is wide enough. Does not affect graphics. */
+    /* ROSETTA_TEXT_PAN, _FIT, or _WRAP; does not affect graphics modes. */
     int fit_text;
 } rosetta_hal;
 

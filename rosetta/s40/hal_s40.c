@@ -75,14 +75,14 @@ static void commit_tap(s40_rosetta *s) {
     s->tap_key = -1;
 }
 /* Values above ASCII denote modifier keys in the on-screen keyboard. */
-enum { VK_CTRL = 256, VK_ALT };
+enum { VK_CTRL = 256, VK_ALT, VK_VIEW };
 static const int keyboard[4][12] = {
     {'q','w','e','r','t','y','u','i','o','p',0,0},
     {'a','s','d','f','g','h','j','k','l',0,0,0},
     {'z','x','c','v','b','n','m',' ','*','#','=',0},
-    {'\\',':','.','/','-',13,8,VK_CTRL,VK_ALT,27,0,0}
+    {'\\',':','.','/','-',13,8,VK_CTRL,VK_ALT,27,VK_VIEW,0}
 };
-static const int key_counts[4] = {10,9,11,10};
+static const int key_counts[4] = {10,9,11,11};
 static void move_selection(s40_rosetta *s, int dx, int dy) {
     s->row = (s->row + dy + 4) % 4;
     s->col = (s->col + dx + key_counts[s->row]) % key_counts[s->row];
@@ -91,6 +91,8 @@ static void activate(s40_rosetta *s) {
     int key = keyboard[s->row][s->col];
     if (key == VK_CTRL) s->ctrl = !s->ctrl;
     else if (key == VK_ALT) s->alt = !s->alt;
+    else if (key == VK_VIEW)
+        s->hal.fit_text = s->hal.fit_text == ROSETTA_TEXT_WRAP ? ROSETTA_TEXT_FIT : ROSETTA_TEXT_WRAP;
     else emit(s, key);
 }
 static uint64_t input_poll(void *v) {
@@ -167,13 +169,13 @@ static void present(void *v) {
         int r,c;
         for (r=0;r<4;r++) for (c=0;c<key_counts[r];c++) {
             int k=keyboard[r][c]; char text[4]; const char *p=text;
-            if (k==VK_CTRL) p="^"; else if (k==VK_ALT) p="@";
+            if (k==VK_CTRL) p="^"; else if (k==VK_ALT) p="@"; else if (k==VK_VIEW) p="V";
             else if (k==13) p="E"; else if (k==8) p="B"; else if (k==27) p="X";
             else if (k==' ') p="_"; else { text[0]=(char)k; text[1]=0; }
             label(s,c*16,guest_h+r*8,p,(r==s->row && c==s->col)?0xffe0:
                   ((k==VK_CTRL && s->ctrl) || (k==VK_ALT && s->alt))?0x07e0:0xffff);
         }
-        label(s,0,guest_h+32,"E Ent B Del ^Ctrl @Alt X Esc",0x7bef);
+        label(s,0,guest_h+32,"E Ent B Bk X Esc V View ^C @A",0x7bef);
     } else {
         char status[40];
         if (s->tap_key >= 0) snprintf(status,sizeof status,"T9: %c",taps[s->tap_key][s->tap_index]);
@@ -270,7 +272,7 @@ s40_rosetta *s40_rosetta_create(const char *root) {
     s40_set_root(root); s->disk=fopen("A.IMG","r+b");
     s->hal.ctx=s; s->hal.video_lock=video_lock; s->hal.video_present=present;
     s->hal.input_poll=input_poll; s->hal.key_read=queued_key;
-    s->hal.fit_text=1;
+    s->hal.fit_text=ROSETTA_TEXT_WRAP;
     s->hal.storage_read=storage_read; s->hal.storage_write=storage_write;
     s->hal.audio_write=audio_write; s->hal.ticks_ms=ticks; s->hal.cache_sync=cache_sync;
     s->hal.alloc=allocate; s->hal.free=release;
