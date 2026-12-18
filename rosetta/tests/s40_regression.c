@@ -48,6 +48,10 @@ int main(void) {
     event(S40_KEYCODE_SOFT_RIGHT); h->input_poll(h->ctx);
     p=h->video_lock(h->ctx,&w,&height); assert(w==240 && height==280);
     p[0]=0x07e0; h->video_present(h->ctx); assert(panel[0]==0x07e0);
+    /* The bar's T glyph (0x3f) must begin on the left, not be mirrored. */
+    assert(panel[280*240] == 0xffff && panel[280*240+5] == 0xffff);
+    assert(panel[280*240+6] == 0x2104 && panel[280*240+7] == 0x2104);
+    assert(h->fit_text);
     event('2'); h->input_poll(h->ctx); assert(!h->key_read(h->ctx,&k));
     now=800; h->input_poll(h->ctx); assert(h->key_read(h->ctx,&k) && k==0x1e61);
     event(S40_KEYCODE_SOFT_LEFT); event(S40_KEYCODE_SELECT); h->input_poll(h->ctx);
@@ -66,6 +70,12 @@ int main(void) {
     assert(h->fs_open(h->ctx,"../escape",0)<0);
     assert(h->fs_find_first(h->ctx,"*.*",NULL)<0);
     m=machine_create(h); assert(m);
+    /* Landscape guest mode 13h remains 320x200 plus its separate bar. */
+    event(S40_KEYCODE_SOFT_RIGHT); h->input_poll(h->ctx);
+    machine_cpu(m)->r[R_AX]=0x0013; bios_int(machine_bios(m),machine_cpu(m),0xe0);
+    x86_write8(machine_cpu(m),0xa0000 + 320*200 - 1,4);
+    bios_present(machine_bios(m));
+    assert(panel[319*240 + (239-199)] == 0xa800);
     for(i=0;i<20;i++) event(S40_KEYCODE_UP);
     bios_poll(machine_bios(m));
     for(i=0;i<15;i++) { assert(bios_key_poll(machine_bios(m),&k)==0 && k==0x4800); }

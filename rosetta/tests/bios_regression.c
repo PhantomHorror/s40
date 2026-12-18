@@ -47,6 +47,24 @@ int main(void) {
     CHECK(fb[6 * w + 7] == 0xf800);
     c->r[R_AX] = 0x0500; bios_int(b, c, 0xe0);
 
+    /* font8x8 stores leftmost pixels in bit 0: C's third row is 0x03. */
+    x86_write16(c, 0xb8000, 0x0f43); bios_present(b);
+    CHECK(fb[2 * w] == 0xffff && fb[2 * w + 1] == 0xffff);
+    CHECK(fb[2 * w + 6] == 0 && fb[2 * w + 7] == 0);
+    /* Fit mode shows all 80 columns even at the left edge of the screen. */
+    host_hal(h)->fit_text = 1;
+    x86_write16(c, 0xb8000 + 79 * 2, 0x0f43); bios_present(b);
+    CHECK(fb[2 * w + 316] == 0xffff && fb[2 * w + 317] == 0);
+    x86_write16(c, 0xb8000 + 79 * 2, 0x4020); bios_present(b);
+    CHECK(fb[316] == 0xf800 && fb[319] == 0xf800);
+    /* Full-width cursor must also land in the final compressed cell. */
+    c->r[R_AX] = 0x0200; c->r[R_BX] = 0; c->r[R_DX] = 79;
+    bios_int(b, c, 0xe0); bios_present(b);
+    CHECK(fb[7 * w + 316] == 0xffff && fb[7 * w + 319] == 0xffff);
+    host_hal(h)->fit_text = 0;
+    c->r[R_AX] = 0x0200; c->r[R_BX] = 0; c->r[R_DX] = 0;
+    bios_int(b, c, 0xe0);
+
     x86_write8(c, 0xafa00, 0x5a);
     c->r[R_AX] = 0x0013; bios_int(b, c, 0xe0);
     CHECK(x86_read8(c, 0xafa00) == 0x5a);
@@ -54,6 +72,17 @@ int main(void) {
     bios_int(b, c, 0xe0);
     CHECK(x86_read8(c, 0xafa00) == 0x5a);
     bios_present(b);
+    machine_destroy(m); host_destroy(h);
+    /* Portrait 240 pixels: 3 pixels per guest column, including column 79. */
+    h = host_create(".", NULL, 240, 280); CHECK(h);
+    m = machine_create(host_hal(h)); CHECK(m);
+    c = machine_cpu(m); b = machine_bios(m); host_hal(h)->fit_text = 1;
+    x86_write16(c, 0xb8000 + 79 * 2, 0x0f43); bios_present(b);
+    fb = host_framebuffer(h, &w, &height);
+    CHECK(w == 240 && height == 280);
+    CHECK(fb[2 * w + 237] == 0xffff && fb[2 * w + 238] == 0);
+    x86_write16(c, 0xb8000 + 79 * 2, 0x4020); bios_present(b);
+    CHECK(fb[237] == 0xf800 && fb[239] == 0xf800);
     machine_destroy(m); host_destroy(h);
     puts("PASS BIOS input/video regressions");
     return 0;

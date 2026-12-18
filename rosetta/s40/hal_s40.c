@@ -153,7 +153,7 @@ static void character(s40_rosetta *s, int x, int y, char ch, uint16_t color) {
     const uint8_t *glyph = (const uint8_t *)font8x8_basic[(unsigned char)ch & 127];
     int i, j, w = s->landscape ? 320 : 240, h = s->landscape ? 240 : 320;
     for (j = 0; j < 8; j++) for (i = 0; i < 8; i++)
-        if (x+i < w && y+j < h && (glyph[j] & (0x80 >> i))) pixel(s,x+i,y+j,color);
+        if (x+i < w && y+j < h && (glyph[j] & (1u << i))) pixel(s,x+i,y+j,color);
 }
 static void label(s40_rosetta *s, int x, int y, const char *p, uint16_t color) {
     while (*p) { character(s,x,y,*p++,color); x += 8; }
@@ -270,6 +270,7 @@ s40_rosetta *s40_rosetta_create(const char *root) {
     s40_set_root(root); s->disk=fopen("A.IMG","r+b");
     s->hal.ctx=s; s->hal.video_lock=video_lock; s->hal.video_present=present;
     s->hal.input_poll=input_poll; s->hal.key_read=queued_key;
+    s->hal.fit_text=1;
     s->hal.storage_read=storage_read; s->hal.storage_write=storage_write;
     s->hal.audio_write=audio_write; s->hal.ticks_ms=ticks; s->hal.cache_sync=cache_sync;
     s->hal.alloc=allocate; s->hal.free=release;

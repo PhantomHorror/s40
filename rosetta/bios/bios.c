@@ -820,9 +820,20 @@ void bios_present(bios *b) {
             while (yerr >= H) { yerr -= H; sy++; }
         }
     } else {
-        /* Text mode: 8x8 font, horizontal pan so the cursor stays visible. */
-        int vis_cols = W >> 3, vis_rows = H >> 3;
-        int crow, ccol, pan = 0, rowpan = 0;
+        /* Narrow profiles may fit all 80 columns with compressed glyphs.
+         * Otherwise keep 8-pixel cells and pan to follow the cursor. */
+        int cell_w = 8, vis_cols, vis_rows = H >> 3;
+        int crow, ccol, pan = 0, rowpan = 0, i;
+        uint8_t masks[8];
+        if (h->fit_text && W >= b->cols && W < b->cols * 8)
+            cell_w = W / b->cols;
+        vis_cols = W / cell_w;
+        /* Upstream font8x8 stores its leftmost pixel in bit zero. When
+         * shrinking, merge source columns to retain thin strokes. */
+        for (i = 0; i < cell_w; i++) {
+            int first = i * 8 / cell_w, last = (i + 1) * 8 / cell_w;
+            masks[i] = (uint8_t)(((1u << last) - 1) ^ ((1u << first) - 1));
+        }
         cursor_get(b, &crow, &ccol);
         if (vis_cols < b->cols) {
             pan = ccol - vis_cols / 2;
@@ -835,36 +846,28 @@ void bios_present(bios *b) {
             if (rowpan > b->rows - vis_rows) rowpan = b->rows - vis_rows;
         }
         for (y = 0; y < H; y++) {
-            int r = rowpan + (y >> 3);
-            for (x = 0; x < W; x++)
-                fb[y * W + x] = 0x0000;
+            int r = rowpan + (y >> 3), c;
+            uint16_t *line = fb + y * W;
+            for (x = 0; x < W; x++) line[x] = 0;
             if (r >= b->rows) continue;
-            for (x = 0; x < W; x++) {
-                int c = pan + (x >> 3);
-                uint32_t a;
-                uint8_t ch, attr;
-                const uint8_t *glyph;
-                if (c >= b->cols) break;
-                a = text_phys(b) + (uint32_t)(r * b->cols + c) * 2;
+            for (c = 0; c < vis_cols && c + pan < b->cols; c++) {
+                uint32_t a = text_phys(b) + (uint32_t)(r * b->cols + c + pan) * 2;
+                uint8_t ch = b->c->mem[a], attr = b->c->mem[a + 1];
+                const uint8_t *glyph = (const uint8_t *)font8x8_basic[ch & 0x7F];
+                uint8_t bits = glyph[y & 7];
+                uint16_t fg = ega16_565[attr & 0x0F];
+                uint16_t bg = ega16_565[(attr >> 4) & 0x07];
                 /* Text pages 0..7, 40/80 columns and 25 rows always
                  * address below 1 MiB, so A20 and bounds checks are moot. */
-                ch = b->c->mem[a];
-                attr = b->c->mem[a + 1];
-                glyph = (const uint8_t *)font8x8_basic[ch & 0x7F];
-                {
-                    int px = x & 7, py = y & 7;
-                    uint16_t fg = ega16_565[attr & 0x0F];
-                    uint16_t bg = ega16_565[(attr >> 4) & 0x07];
-                    fb[y * W + x] = (glyph[py] & (uint8_t)(0x80 >> px)) ? fg : bg;
-                }
+                for (i = 0; i < cell_w; i++)
+                    line[c * cell_w + i] = (bits & masks[i]) ? fg : bg;
             }
         }
-        /* cursor overlay */
         if (crow >= rowpan && crow < rowpan + vis_rows &&
             ccol >= pan && ccol < pan + vis_cols) {
             int cy = (crow - rowpan) * 8 + 7;
-            int cx0 = (ccol - pan) * 8;
-            for (x = cx0; x < cx0 + 8 && x < W; x++)
+            int cx0 = (ccol - pan) * cell_w;
+            for (x = cx0; x < cx0 + cell_w && x < W; x++)
                 fb[cy * W + x] = 0xFFFF;
         }
     }

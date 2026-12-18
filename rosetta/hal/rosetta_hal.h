@@ -103,6 +103,10 @@ typedef struct rosetta_hal {
      * word was dequeued, 0 when empty. Unlike input_poll this preserves
      * repeated keystrokes and punctuation from virtual keyboards. */
     int (*key_read)(void *ctx, uint16_t *key);
+
+    /* When nonzero, compress text cells horizontally to fit all guest
+     * columns when the surface is wide enough. Does not affect graphics. */
+    int fit_text;
 } rosetta_hal;
 
 #endif /* ROSETTA_HAL_H */

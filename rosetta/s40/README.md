@@ -17,6 +17,8 @@ JAR. `rosetta/tests/build_cmdcom.sh` builds the latter from repository sources.
 * Soft left toggles the on-screen keyboard; soft right rotates. Landscape
   renders a 320x200 guest viewport and a 40-pixel bar onto the 240x320 panel
   with a software rotation; portrait renders a 240x280 viewport plus the bar.
+  Text mode compresses the 80-column screen to fit; characters are narrower,
+  especially in portrait. Graphics mode remains 320x200 in landscape.
 * Without the keyboard, D-pad supplies PC arrows, center supplies Enter, `#`
   supplies Backspace and digits use multi-tap (commit after 750 ms). In the
   keyboard, use D-pad and center; `_` is Space, E Enter, B Backspace, X Escape,
