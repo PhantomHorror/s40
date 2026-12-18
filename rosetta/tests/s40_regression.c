@@ -35,16 +35,28 @@ int fw_filesys_write(int fd,const void *p,unsigned n) { (void)fd;(void)p;return 
 int fw_filesys_lseek(int fd,int off,int whence) { (void)fd;(void)whence;return off; }
 int fw_filesys_unlink(const uint16_t *p) { (void)p;return 0; }
 int fw_filesys_mkdir(const uint16_t *p,unsigned mode) { (void)p;(void)mode;return 0; }
-static void event(int key) {
+static void event_type(int key, int type) {
     assert(in_tail<128); events[in_tail].category=S40_EVENT_KEYBOARD;
-    events[in_tail].type=S40_KEY_DOWN; events[in_tail++].value=key;
+    events[in_tail].type=type; events[in_tail++].value=key;
 }
+static void event(int key) { event_type(key, S40_KEY_DOWN); }
 int main(void) {
     s40_rosetta *s=s40_rosetta_create("E:\\ROSETTA\\");
     rosetta_hal *h; uint16_t k,*p; int w,height,fd,i; machine *m;
     assert(s); h=s40_rosetta_hal(s);
     p=h->video_lock(h->ctx,&w,&height); assert(w==320 && height==200);
     p[0]=0xf800; h->video_present(h->ctx); assert(panel[239]==0xf800);
+    /* On the counterclockwise-held handset, physical left is screen down. */
+    event(S40_KEYCODE_SOFT_LEFT); event(S40_KEYCODE_LEFT); event(S40_KEYCODE_SELECT);
+    h->input_poll(h->ctx); assert(h->key_read(h->ctx,&k) && k==0x1e61);
+    /* Physical left reaches the bottom row; physical up wraps to its V. */
+    event(S40_KEYCODE_LEFT); event(S40_KEYCODE_LEFT); event(S40_KEYCODE_UP);
+    event(S40_KEYCODE_SELECT); h->input_poll(h->ctx);
+    assert(h->fit_text == ROSETTA_TEXT_FIT && !h->key_read(h->ctx,&k));
+    event(S40_KEYCODE_SELECT); h->input_poll(h->ctx);
+    assert(h->fit_text == ROSETTA_TEXT_WRAP);
+    event(S40_KEYCODE_DOWN); event(S40_KEYCODE_LEFT); event(S40_KEYCODE_SOFT_LEFT);
+    h->input_poll(h->ctx);
     event(S40_KEYCODE_SOFT_RIGHT); h->input_poll(h->ctx);
     p=h->video_lock(h->ctx,&w,&height); assert(w==240 && height==280);
     p[0]=0x07e0; h->video_present(h->ctx); assert(panel[0]==0x07e0);
@@ -52,9 +64,28 @@ int main(void) {
     assert(panel[280*240] == 0xffff && panel[280*240+5] == 0xffff);
     assert(panel[280*240+6] == 0x2104 && panel[280*240+7] == 0x2104);
     assert(h->fit_text == ROSETTA_TEXT_WRAP);
+    /* A quick physical star remains a literal wildcard. */
+    event_type('*', S40_KEY_DOWN); event_type('*', S40_KEY_UP); h->input_poll(h->ctx);
+    assert(h->key_read(h->ctx,&k) && k==0x372a);
+    /* Holding it switches view, without typing a star, and switches back. */
+    event_type('*', S40_KEY_DOWN); event_type('*', S40_KEY_REPEAT); h->input_poll(h->ctx);
+    now+=800; h->input_poll(h->ctx); assert(h->fit_text == ROSETTA_TEXT_FIT);
+    now+=800; h->input_poll(h->ctx); assert(h->fit_text == ROSETTA_TEXT_FIT);
+    event_type('*', S40_KEY_UP); h->input_poll(h->ctx); assert(!h->key_read(h->ctx,&k));
+    event_type('*', S40_KEY_DOWN); h->input_poll(h->ctx);
+    now+=800; h->input_poll(h->ctx); assert(h->fit_text == ROSETTA_TEXT_WRAP);
+    event_type('*', S40_KEY_UP); h->input_poll(h->ctx); assert(!h->key_read(h->ctx,&k));
     event('2'); h->input_poll(h->ctx); assert(!h->key_read(h->ctx,&k));
-    now=800; h->input_poll(h->ctx); assert(h->key_read(h->ctx,&k) && k==0x1e61);
+    now+=800; h->input_poll(h->ctx); assert(h->key_read(h->ctx,&k) && k==0x1e61);
     event(S40_KEYCODE_SOFT_LEFT); event(S40_KEYCODE_SELECT); h->input_poll(h->ctx);
+    assert(h->key_read(h->ctx,&k) && k==0x1071);
+    /* Physical numeric keys and # still work with the virtual keyboard open. */
+    event('#'); h->input_poll(h->ctx); assert(h->key_read(h->ctx,&k) && k==0x0e08);
+    event('2'); event_type('2', S40_KEY_REPEAT); h->input_poll(h->ctx);
+    now+=800; h->input_poll(h->ctx);
+    assert(h->key_read(h->ctx,&k) && k==0x1e61 && !h->key_read(h->ctx,&k));
+    event('2'); event(S40_KEYCODE_SELECT); h->input_poll(h->ctx);
+    assert(h->key_read(h->ctx,&k) && k==0x1e61);
     assert(h->key_read(h->ctx,&k) && k==0x1071);
     for(i=0;i<3;i++) event(S40_KEYCODE_DOWN);
     for(i=0;i<7;i++) event(S40_KEYCODE_RIGHT);

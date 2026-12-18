@@ -5,6 +5,22 @@
 
 #define CHECK(x) do { if (!(x)) { fprintf(stderr, "BIOS check failed at line %d\n", __LINE__); return 1; } } while (0)
 
+extern char font8x8_basic[128][8];
+static void put_text(x86 *c, int row, const char *text) {
+    int col = 0;
+    while (*text && col < 80)
+        x86_write16(c, 0xb8000 + (row * 80 + col++) * 2,
+                    (uint16_t)(0x0f00 | (unsigned char)*text++));
+}
+static int glyph_is(const uint16_t *fb, int width, int x, int y, int height, char ch) {
+    int dx, dy;
+    for (dy = 0; dy < height; dy++) for (dx = 0; dx < 8; dx++) {
+        unsigned bits = (unsigned char)font8x8_basic[(unsigned char)ch][dy * 8 / height];
+        if (fb[(y + dy) * width + x + dx] != ((bits & (1u << dx)) ? 0xffff : 0)) return 0;
+    }
+    return 1;
+}
+
 int main(void) {
     host_ctx *h = host_create(".", NULL, 320, 240);
     machine *m;
@@ -122,6 +138,55 @@ int main(void) {
     c->r[R_AX] = 0x0200; c->r[R_BX] = 0; c->r[R_DX] = 79;
     bios_int(b, c, 0xe0); bios_present(b);
     CHECK(fb[32 * w + 152] == 0xffff && fb[32 * w + 159] == 0xffff);
+    machine_destroy(m); host_destroy(h);
+
+    /* An indented, long banner is left-aligned when wrapped and breaks at
+     * a word boundary. Guest text and the active prompt remain unchanged. */
+    h = host_create(".", NULL, 240, 280); CHECK(h);
+    m = machine_create(host_hal(h)); CHECK(m);
+    c = machine_cpu(m); b = machine_bios(m);
+    host_hal(h)->fit_text = ROSETTA_TEXT_WRAP;
+    put_text(c, 0, "           (C)Copyright Microsoft Corp 1981-1988");
+    put_text(c, 1, "C>");
+    c->r[R_AX] = 0x0200; c->r[R_BX] = 0; c->r[R_DX] = 0x0102;
+    bios_int(b, c, 0xe0); bios_present(b);
+    fb = host_framebuffer(h, &w, &height);
+    CHECK(glyph_is(fb, w, 0, 0, 11, '('));
+    CHECK(glyph_is(fb, w, 26 * 8, 0, 11, 'p'));
+    CHECK(glyph_is(fb, w, 0, 11, 11, '1'));
+    CHECK(glyph_is(fb, w, 0, 22, 11, 'C'));
+    CHECK((x86_read16(c, 0xb8000) & 0xff) == ' ');
+    machine_destroy(m); host_destroy(h);
+
+    /* The same banner fits on one wrapped landscape line after trimming the
+     * indentation; the next guest row is not shifted or overlapped. */
+    h = host_create(".", NULL, 320, 200); CHECK(h);
+    m = machine_create(host_hal(h)); CHECK(m);
+    c = machine_cpu(m); b = machine_bios(m);
+    host_hal(h)->fit_text = ROSETTA_TEXT_WRAP;
+    put_text(c, 0, "           (C)Copyright Microsoft Corp 1981-1988");
+    put_text(c, 1, "C>");
+    c->r[R_AX] = 0x0200; c->r[R_BX] = 0; c->r[R_DX] = 0x0102;
+    bios_int(b, c, 0xe0); bios_present(b);
+    fb = host_framebuffer(h, &w, &height);
+    CHECK(glyph_is(fb, w, 0, 0, 8, '('));
+    CHECK(glyph_is(fb, w, 36 * 8, 0, 8, '8'));
+    CHECK(glyph_is(fb, w, 0, 8, 8, 'C'));
+    machine_destroy(m); host_destroy(h);
+
+    /* One column is the worst case for the segment buffer. An unbroken
+     * 80-column row must advance without dropping cells or overflowing. */
+    h = host_create(".", NULL, 8, 200); CHECK(h);
+    m = machine_create(host_hal(h)); CHECK(m);
+    c = machine_cpu(m); b = machine_bios(m);
+    host_hal(h)->fit_text = ROSETTA_TEXT_WRAP;
+    for (int row = 0; row < 25; row++) for (int col = 0; col < 80; col++)
+        x86_write16(c, 0xb8000 + (row * 80 + col) * 2, 0x0f43);
+    c->r[R_AX] = 0x0200; c->r[R_BX] = 0; c->r[R_DX] = 0x184f;
+    bios_int(b, c, 0xe0); bios_present(b);
+    fb = host_framebuffer(h, &w, &height);
+    CHECK(glyph_is(fb, w, 0, 0, 8, 'C'));
+    CHECK(fb[199 * w] == 0xffff);
     machine_destroy(m); host_destroy(h);
     puts("PASS BIOS input/video regressions");
     return 0;

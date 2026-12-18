@@ -19,13 +19,19 @@ JAR. `rosetta/tests/build_cmdcom.sh` builds the latter from repository sources.
   renders a 320x200 guest viewport and a 40-pixel bar onto the 240x320 panel
   with a software rotation; portrait renders a 240x280 viewport plus the bar.
   By default, text uses full-width glyphs and long DOS rows wrap on screen;
-  portrait uses taller cells. This changes the view, not DOS's screen memory.
-  Programs that rely on exact screen positions can use the compressed
-  80-column view instead. Graphics mode remains 320x200 in landscape.
+  portrait uses taller cells. Long, uncolored rows may lose leading indentation
+  and break at spaces; colored and active cursor rows keep fixed-column wraps.
+  This changes the view, not DOS's screen memory. Programs that rely on exact
+  columns or spacing can use the compressed 80-column view instead. Graphics
+  mode remains 320x200 in landscape.
 * Without the keyboard, D-pad supplies PC arrows, center supplies Enter, `#`
-  supplies Backspace and digits use multi-tap (commit after 750 ms). In the
-  keyboard, use D-pad and center; `_` is Space, E Enter, B Backspace, X Escape,
-  V switches between wrapped and compressed text views, ^ Ctrl and @ Alt.
+  supplies Backspace and digits use multi-tap (commit after 750 ms). Tap `*`
+  for a literal asterisk; hold `*` for 750 ms to switch wrapped/compressed text,
+  even when the on-screen keyboard is closed. In the keyboard, use D-pad and
+  center; in landscape, directions follow the rotated screen (turn the phone
+  counterclockwise). Digits and `#` also work while the keyboard is visible.
+  `_` is Space, E Enter, B Backspace, X Escape, V switches text views, ^ Ctrl
+  and @ Alt. Long-press and directional mappings need handset validation.
   Ctrl/Alt are one-shot and change the emitted BIOS key word;
   they do **not** yet emulate physical modifier make/break or BIOS shift-state
   flags, so programs that inspect modifier state may not work.

@@ -27,7 +27,8 @@ struct s40_rosetta {
     uint16_t keys[KEY_QUEUE];
     unsigned head, tail;
     int tap_key, tap_index;
-    uint32_t tap_at, last_tick;
+    uint32_t tap_at, last_tick, star_at;
+    int star_down, star_held;
     uint64_t tick_high;
 };
 
@@ -87,13 +88,31 @@ static void move_selection(s40_rosetta *s, int dx, int dy) {
     s->row = (s->row + dy + 4) % 4;
     s->col = (s->col + dx + key_counts[s->row]) % key_counts[s->row];
 }
+static void toggle_text_view(s40_rosetta *s) {
+    s->hal.fit_text = s->hal.fit_text == ROSETTA_TEXT_WRAP ? ROSETTA_TEXT_FIT : ROSETTA_TEXT_WRAP;
+}
 static void activate(s40_rosetta *s) {
     int key = keyboard[s->row][s->col];
     if (key == VK_CTRL) s->ctrl = !s->ctrl;
     else if (key == VK_ALT) s->alt = !s->alt;
-    else if (key == VK_VIEW)
-        s->hal.fit_text = s->hal.fit_text == ROSETTA_TEXT_WRAP ? ROSETTA_TEXT_FIT : ROSETTA_TEXT_WRAP;
+    else if (key == VK_VIEW) toggle_text_view(s);
     else emit(s, key);
+}
+static void star_hold(s40_rosetta *s, uint32_t now) {
+    if (s->star_down && !s->star_held && (uint32_t)(now - s->star_at) >= 750) {
+        toggle_text_view(s);
+        s->star_held = 1;
+    }
+}
+/* Landscape is shown with the phone turned counterclockwise, so its physical
+ * D-pad directions must turn with it when moving the visible selection. */
+static int keyboard_direction(s40_rosetta *s, int k) {
+    if (!s->landscape) return k;
+    if (k == S40_KEYCODE_UP) return S40_KEYCODE_LEFT;
+    if (k == S40_KEYCODE_DOWN) return S40_KEYCODE_RIGHT;
+    if (k == S40_KEYCODE_LEFT) return S40_KEYCODE_DOWN;
+    if (k == S40_KEYCODE_RIGHT) return S40_KEYCODE_UP;
+    return k;
 }
 static uint64_t input_poll(void *v) {
     s40_rosetta *s = v;
@@ -103,10 +122,23 @@ static uint64_t input_poll(void *v) {
     while (s40_poll_event(&e)) {
         int k;
         if (e.category == S40_EVENT_FOCUS && e.type == S40_FOCUS_LOST) {
-            commit_tap(s); s->ctrl = s->alt = 0; continue;
+            commit_tap(s); s->ctrl = s->alt = 0;
+            s->star_down = s->star_held = 0;
+            continue;
         }
-        if (e.category != S40_EVENT_KEYBOARD || e.type == S40_KEY_UP) continue;
+        if (e.category != S40_EVENT_KEYBOARD) continue;
         k = s40_event_key(&e);
+        if (k == '*') {
+            if (e.type == S40_KEY_DOWN && !s->star_down) {
+                commit_tap(s); s->star_down = 1; s->star_held = 0; s->star_at = now;
+            } else if (e.type == S40_KEY_UP && s->star_down) {
+                star_hold(s, now);
+                if (!s->star_held) emit(s, '*');
+                s->star_down = s->star_held = 0;
+            }
+            continue;
+        }
+        if (e.type == S40_KEY_UP) continue;
         if (k == S40_KEYCODE_SOFT_LEFT && e.type == S40_KEY_DOWN) {
             commit_tap(s); s->keyboard = !s->keyboard; continue;
         }
@@ -114,15 +146,18 @@ static uint64_t input_poll(void *v) {
             commit_tap(s); s->landscape = !s->landscape; continue;
         }
         if (s->keyboard) {
-            if (k == S40_KEYCODE_LEFT) move_selection(s,-1,0);
-            else if (k == S40_KEYCODE_RIGHT) move_selection(s,1,0);
-            else if (k == S40_KEYCODE_UP) move_selection(s,0,-1);
-            else if (k == S40_KEYCODE_DOWN) move_selection(s,0,1);
-            else if (k == S40_KEYCODE_SELECT) activate(s);
-            continue;
+            int direction = keyboard_direction(s, k);
+            if (direction == S40_KEYCODE_LEFT) { move_selection(s,-1,0); continue; }
+            if (direction == S40_KEYCODE_RIGHT) { move_selection(s,1,0); continue; }
+            if (direction == S40_KEYCODE_UP) { move_selection(s,0,-1); continue; }
+            if (direction == S40_KEYCODE_DOWN) { move_selection(s,0,1); continue; }
+            if (k == S40_KEYCODE_SELECT) { commit_tap(s); activate(s); continue; }
+            /* Numeric keys and Backspace remain usable while the keyboard
+             * is visible; only navigation and selection are intercepted. */
         }
-        if (k >= '0' && k <= '9' && e.type == S40_KEY_DOWN) {
+        if (k >= '0' && k <= '9') {
             int n = k - '0';
+            if (e.type != S40_KEY_DOWN) continue;
             if (s->tap_key == n && (uint32_t)(now - s->tap_at) < 750)
                 s->tap_index = (s->tap_index + 1) % (int)strlen(taps[n]);
             else { commit_tap(s); s->tap_key = n; s->tap_index = 0; }
@@ -139,6 +174,7 @@ static uint64_t input_poll(void *v) {
         }
     }
     if (s->tap_key >= 0 && (uint32_t)(now - s->tap_at) >= 750) commit_tap(s);
+    star_hold(s, now);
     return 0;
 }
 static uint16_t *video_lock(void *v, int *w, int *h) {
@@ -182,6 +218,7 @@ static void present(void *v) {
         else snprintf(status,sizeof status,"T9  Left:keys  Right:rotate");
         label(s,0,guest_h,status,0xffff);
         label(s,0,guest_h+8,"#=Back  Select=Enter",0x7bef);
+        label(s,0,guest_h+16,"Hold *=View  Tap *=*",0xffff);
     }
     (void)s40_video_present();
 }
