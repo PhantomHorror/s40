@@ -12,6 +12,7 @@ Use [build setup](../../docs/building.md) for the compiler dependencies. Source
 
 | Component | Command |
 | --- | --- |
+| Rosetta JAR/JAD metadata | `python3 homebrew/apps/rosetta/tests/test_package.py` |
 | Chunked resource loading | `python3 homebrew/tests/bootstrap/test_chunked_resource.py` |
 | Native allocation limits | `python3 homebrew/tests/bootstrap/test_native_limits.py` |
 | Build-directory cleanup | `python3 -m pytest tests/test_clean_build_outputs.py` |
