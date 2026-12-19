@@ -67,6 +67,8 @@ int main(void) {
     /* On the counterclockwise-held handset, physical left is screen down. */
     event(S40_KEYCODE_SOFT_LEFT); event(S40_KEYCODE_LEFT); event(S40_KEYCODE_SELECT);
     h->input_poll(h->ctx); assert(h->key_read(h->ctx,&k) && k==0x1e61);
+    h->video_present(h->ctx); assert(presented==4); /* status/keyboard changed */
+    h->video_present(h->ctx); assert(presented==4);
     /* Physical left reaches the bottom row; physical up wraps to its V. */
     event(S40_KEYCODE_LEFT); event(S40_KEYCODE_LEFT); event(S40_KEYCODE_UP);
     event(S40_KEYCODE_SELECT); h->input_poll(h->ctx);

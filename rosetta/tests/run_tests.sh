@@ -25,6 +25,11 @@ $CC $CFLAGS -Werror -I../../homebrew/include -I../../homebrew/src/native \
     ../machine.c ../cpu/x86.c ../bios/bios.c ../dos/dos.c
 ./build/s40_regression
 
+echo "== test disabled-by-default ARMv5 JIT emitter =="
+$CC $CFLAGS -Werror -DROSETTA_JIT -o build/jit_emit_regression \
+    jit_emit_regression.c ../jit/armv5.c
+./build/jit_emit_regression
+
 echo "== test A20 bus =="
 $CC $CFLAGS -o build/a20 a20.c ../cpu/x86.c
 ./build/a20
@@ -34,7 +39,7 @@ $CC $CFLAGS -o build/mkfat12 mkfat12.c
 
 echo "== assemble .COM tests =="
 for t in exit0 exit42 int20 arith fileio readkey pspver execp fatrw \
-         conout finds freesp ivec nested sftsafe bcd dosfix overlay shellapi; do
+         conout finds freesp ivec nested sftsafe bcd dosfix overlay shellapi fatbad; do
     as --32 -o build/$t.o asm/$t.s
     ld -m elf_i386 -Ttext=0x100 --oformat binary \
        -o build/$t.com build/$t.o
@@ -120,6 +125,21 @@ run execp 0
 
 # A: FAT12 create/write/read/delete round-trip
 run fatrw 0
+
+# A FAT16-sized BPB must not be interpreted as FAT12 or changed on disk.
+python3 - <<'PYFAT'
+from pathlib import Path
+import struct
+image = bytearray(Path("build/a.img").read_bytes())
+image.extend(bytes(512 * (10000 - len(image) // 512)))
+struct.pack_into("<H", image, 19, 10000)
+struct.pack_into("<H", image, 22, 40)
+Path("build/fat16-rejected.img").write_bytes(image)
+PYFAT
+before=$(sha256sum build/fat16-rejected.img | cut -d' ' -f1)
+run fatbad 0 --aimg build/fat16-rejected.img
+after=$(sha256sum build/fat16-rejected.img | cut -d' ' -f1)
+if [ "$before" != "$after" ]; then echo "FAIL FAT16 image modified"; fail=$((fail+1)); fi
 
 # console -> B800 text buffer
 run conout 0 --expect-text "ROSETTA!"

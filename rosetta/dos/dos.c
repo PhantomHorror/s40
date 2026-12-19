@@ -491,6 +491,7 @@ static int jft_index(dos *d, uint16_t jfn) {
 
 static int fat_load_bpb(dos *d) {
     uint8_t sec[512];
+    uint32_t root_sec, root_secs, data_sec, clusters;
     if (d->bpb_ok) return 0;
     if (d->h->storage_read(d->h->ctx, 0, 1, sec) != 0) return -1;
     if (sec[510] != 0x55 || sec[511] != 0xAA) return -1;
@@ -502,15 +503,25 @@ static int fat_load_bpb(dos *d) {
     d->totsec = (uint16_t)(sec[19] | (sec[20] << 8));
     d->media = sec[21];
     d->fatsz = (uint16_t)(sec[22] | (sec[23] << 8));
-    if (d->bytes_sec != 512 || d->spc == 0 || d->fats < 1 || d->fatsz == 0)
-        return -1;
+    if (d->bytes_sec != 512 || d->spc == 0 || (d->spc & (d->spc - 1)) ||
+        d->spc > 128 || !d->reserved || d->fats < 1 || d->fats > 2 ||
+        !d->root_ents || !d->fatsz || !d->totsec) return -1;
+    /* This engine implements FAT12, not FAT16. Compute geometry without
+     * 16-bit overflow before accepting it, and verify the FAT can hold every
+     * cluster. Never silently treat a FAT16 image as writable FAT12. */
+    root_sec = (uint32_t)d->reserved + (uint32_t)d->fatsz * d->fats;
+    root_secs = ((uint32_t)d->root_ents * 32u + 511u) / 512u;
+    data_sec = root_sec + root_secs;
+    if (data_sec >= d->totsec) return -1;
+    clusters = (d->totsec - data_sec) / d->spc;
+    if (!clusters || clusters >= 4085 ||
+        ((clusters + 2u) * 3u + 1u) / 2u > (uint32_t)d->fatsz * 512u) return -1;
     d->fat_sec[0] = d->reserved;
     d->fat_sec[1] = (uint16_t)(d->reserved + d->fatsz);
-    d->root_sec = (uint16_t)(d->reserved + d->fatsz * d->fats);
-    d->root_secs = (uint16_t)((d->root_ents * 32 + 511) / 512);
-    d->data_sec = (uint16_t)(d->root_sec + d->root_secs);
-    if (d->totsec <= d->data_sec) return -1;
-    d->nclusters = (uint16_t)((d->totsec - d->data_sec) / d->spc);
+    d->root_sec = (uint16_t)root_sec;
+    d->root_secs = (uint16_t)root_secs;
+    d->data_sec = (uint16_t)data_sec;
+    d->nclusters = (uint16_t)clusters;
     d->cache[0].valid = d->cache[1].valid = 0;
     d->bpb_ok = 1;
     {

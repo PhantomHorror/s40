@@ -3,7 +3,8 @@
 The host harness runs 16-bit DOS programs using the Rosetta x86 interpreter
 and DOS/BIOS implementation. An experimental S40 adapter and app are present,
 but are not yet a complete or handset-validated port; see
-[S40 status](s40/README.md). There is no x86-to-ARM JIT. See
+[S40 status](s40/README.md). There is no operational x86-to-ARM JIT; the
+[emitter experiment](jit/README.md) is not connected to execution. See
 [Phase 0](docs/PHASE0.md) for the hardware investigation and architecture
 decision.
 

@@ -45,8 +45,12 @@ JAR. `rosetta/tests/build_cmdcom.sh` builds the latter from repository sources.
 * The status bar reports whether optional `A.IMG` opened for read/write; this
   does not validate its FAT12 contents. A: uses a FAT12 floppy image, while C:
   remains loose host files. Startup still loads C: COMMAND.COM; it does not
-  boot or fall back to the image. FAT16 and C.IMG are not implemented. Host
-  FAT12 tests do not prove phone firmware I/O or safe recovery after a power loss.
+  boot or fall back to the image. FAT16 and C.IMG are not implemented; the
+  DOS filesystem rejects FAT16-sized BPBs. The FAT12 implementation is not
+  safe for important data: its FAT cache can discard changes on sector eviction
+  and it does not maintain the second FAT copy. Host tests cover only a small
+  round-trip and do not prove safe persistence or phone firmware I/O. Use only
+  disposable, backed-up images. Raw INT 13h access bypasses DOS BPB checks.
 * The current SDK firmware bindings have no directory enumeration or rmdir.
   These operations deliberately fail; C: `DIR` and `CD` therefore do not work.
   Rename and atomic create-new are also unavailable: the published binding has
@@ -57,13 +61,15 @@ JAR. `rosetta/tests/build_cmdcom.sh` builds the latter from repository sources.
   not claim that the device is making sound.
 * The interpreter uses a 20,000-instruction event-pump slice on the phone.
   The SDK's cache-synchronization descriptor is wired for a future JIT, but
-  there is no JIT, executable cache, or self-modifying-code tracking yet.
+  there is no operational JIT, executable cache, or self-modifying-code tracking
+  yet. A disconnected, test-only emitter experiment is in `rosetta/jit/`.
 
 The fixed allocations requested directly by this adapter/machine include
 1,114,112 guest-memory bytes, a 179,200-byte rendering buffer and a
 153,600-byte SDK source surface. Their sum (1,446,912 bytes) is only a lower
 bound, not total dynamic or peak RAM. CPU/BIOS/DOS objects, firmware allocations,
-SDK presentation buffers, loader/stack, file objects and Java heap are extra.
+SDK presentation buffers, loader/stack (including a temporary status-bar
+buffer), file objects and Java heap are extra.
 Exact native image/static RAM requires a successful ARM build and peak dynamic
 RAM requires measurement; no 5–6 MiB device-budget claim is made.
 

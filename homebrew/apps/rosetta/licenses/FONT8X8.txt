@@ -1,4 +1,6 @@
-Rosetta includes font8x8_basic, an 8x8 monochrome bitmap font by Daniel
+Rosetta includes font8x8_basic and extended glyphs selected from font8x8,
+8x8 monochrome bitmap fonts by Daniel
 Hepper, based on public-domain VGA fonts by Marcel Sondaar and IBM.
 The font's upstream notice identifies it as public domain.
 See rosetta/third_party/font8x8/font8x8_basic.h for the source notice.
+The CP437 selection is in rosetta/third_party/font8x8/cp437_extended.h.
