@@ -45,7 +45,7 @@ $CC $CFLAGS -o build/mkfat12 mkfat12.c
 
 echo "== assemble .COM tests =="
 for t in exit0 exit42 int20 arith fileio readkey pspver execp fatrw \
-         conout finds freesp ivec nested sftsafe bcd dosfix overlay shellapi fatbad; do
+         conout finds freesp ivec nested sftsafe bcd dosfix overlay shellapi fatbad fatbig; do
     as --32 -o build/$t.o asm/$t.s
     ld -m elf_i386 -Ttext=0x100 --oformat binary \
        -o build/$t.com build/$t.o
@@ -59,6 +59,10 @@ for t in exec_child nest2 nest3; do
 done
 # Keep the DOS 8.3 name used by execp in a fresh build directory.
 cp build/exec_child.com build/child.com
+
+echo "== build key input diagnostic =="
+rm -f build/KEYCHECK.COM
+sh ../tools/build_keycheck.sh build/KEYCHECK.COM
 
 echo "== build MZ .EXE test =="
 as --32 -o build/mz43.o asm/mz43.s
@@ -123,6 +127,10 @@ fi
 RK_A_BIT=20   # RK_A = 20 in rosetta_hal.h enum
 run readkey 97 --keys $((1 << RK_A_BIT)) --key-after 3
 
+# The diagnostic shows the BIOS word and DOS extended scan byte.
+run KEYCHECK.COM 0 --script "$(printf 'b\002\033')" --expect-text 'BIOS AX=5000'
+run KEYCHECK.COM 0 --script "$(printf 'd\002\033')" --expect-text 'DOS AL=0050'
+
 # MZ executable: header parse + relocation
 run mz43.exe 43
 
@@ -131,6 +139,18 @@ run execp 0
 
 # A: FAT12 create/write/read/delete round-trip
 run fatrw 0
+
+# Read an independently populated large FAT12 image well beyond floppy size.
+rm -f build/large-fat12.img
+python3 ../tools/mkfat12.py build/large-fat12.img --mib 16
+python3 prepare_big_fat12.py build/large-fat12.img
+before=$(sha256sum build/large-fat12.img | cut -d' ' -f1)
+run fatbig 0 --aimg build/large-fat12.img
+after=$(sha256sum build/large-fat12.img | cut -d' ' -f1)
+if [ "$before" != "$after" ]; then echo "FAIL read-only FAT12 image modified"; fail=$((fail+1)); fi
+if python3 ../tools/mkfat12.py build/large-fat12.img --mib 16 >/dev/null 2>&1; then
+    echo "FAIL image tool overwrote an existing file"; fail=$((fail+1))
+fi
 
 # A FAT16-sized BPB must not be interpreted as FAT12 or changed on disk.
 python3 - <<'PYFAT'

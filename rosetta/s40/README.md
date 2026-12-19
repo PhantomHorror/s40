@@ -54,6 +54,16 @@ JAR. `rosetta/tests/build_cmdcom.sh` builds the latter from repository sources.
   and it does not maintain the second FAT copy. Host tests cover only a small
   round-trip and do not prove safe persistence or phone firmware I/O. Use only
   disposable, backed-up images. Raw INT 13h access bypasses DOS BPB checks.
+  A larger FAT12 geometry is possible without FAT16: on a PC,
+  `python3 rosetta/tools/mkfat12.py A.IMG --mib 16` creates a **new** 16 MiB
+  image (also accepts 4 or 8). It refuses to overwrite an existing file. This
+  geometry was tested for reading past 3 MiB in the host model and inspected
+  by an independent FAT parser, but neither the larger image nor writes have
+  been tested on the phone. Populate it offline with an appropriate FAT tool;
+  never edit the image on the PC while Rosetta has it open. **The FAT write
+  defects above apply to the larger image too; do not rely on it for installs
+  or anything you cannot discard.** Larger FAT12 images are not necessarily
+  compatible with every DOS utility. This is not FAT16 support.
   The adapter closes raw firmware handles on normal exit and runtime-managed
   focus/error exits; a power loss or external process kill cannot be guaranteed
   to run cleanup. These paths have not been validated on the handset.
@@ -87,3 +97,18 @@ The Rosetta app uses the common default native image/allocation budget, rather
 than `NATIVE_PAYLOAD_BUDGET=1`. These are build/loader guards, not a measured
 phone memory ceiling. Rotation is selected at runtime by the right softkey;
 the landscape transform is fixed counterclockwise.
+
+## Diagnosing arrow keys
+
+`bash rosetta/tools/build_keycheck.sh` builds
+`rosetta/tests/build/KEYCHECK.COM` using GNU binutils. It refuses to overwrite
+an existing output; the host test suite also builds this file. Copy it to
+`E:\ROSETTA\KEYCHECK.COM`, start it from the DOS prompt with `KEYCHECK`,
+and choose B for BIOS or D for DOS. Then **close the on-screen keyboard** and
+press each D-pad direction. In portrait, BIOS words should be 4800 (up), 5000
+(down), 4B00 (left), and 4D00 (right); landscape rotates these directions.
+DOS mode prints 0000 followed by the relevant scan byte, e.g. 0050 for down.
+To exit, open the keyboard and select X (Escape). The tool tests BIOS and DOS
+console input, not keyboard-controller ports or IRQs. An installer can still
+fail even when this diagnostic passes. Both orientations are tested with
+modeled SDK events, not actual firmware or the specific installer.

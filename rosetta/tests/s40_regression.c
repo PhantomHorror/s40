@@ -206,6 +206,37 @@ int main(void) {
           assert((cpu->flags & (F_IF|F_ZF)) == (F_IF|F_ZF));
         }
         machine_reset(m);
+        /* All four D-pad directions, in both orientations, reach guest BIOS
+         * and DOS polling APIs when the overlay is closed. This models SDK
+         * events; it is not a substitute for reading the phone's real keys. */
+        {
+          static const int physical[] = {S40_KEYCODE_UP, S40_KEYCODE_DOWN,
+                                         S40_KEYCODE_LEFT, S40_KEYCODE_RIGHT};
+          static const unsigned scans[2][4] = {{0x48,0x50,0x4b,0x4d},
+                                               {0x4b,0x4d,0x50,0x48}};
+          static const uint8_t bios_test[] = {0xb4,0x01,0xcd,0x16,0x74,0x05,
+                                              0xb4,0x00,0xcd,0x16,0xf4,0xf4};
+          static const uint8_t dos_test[] = {0xb4,0x08,0xcd,0x21,0x88,0xc3,
+                                             0xb4,0x08,0xcd,0x21,0xf4};
+          int orient, direction, api, j;
+          for (orient=0;orient<2;orient++) {
+            if (orient) { event(S40_KEYCODE_SOFT_RIGHT); h->input_poll(h->ctx); }
+            for (direction=0;direction<4;direction++) for (api=0;api<2;api++) {
+              const uint8_t *program = api ? dos_test : bios_test;
+              int size = api ? (int)sizeof dos_test : (int)sizeof bios_test;
+              machine_reset(m);
+              cpu->seg[S_CS]=0x1000; cpu->seg[S_SS]=0x2000;
+              cpu->ip=0x100; cpu->r[R_SP]=0xfffe; cpu->flags=0x202; cpu->budget=100;
+              for (j=0;j<size;j++) x86_write8(cpu,0x10100+j,program[j]);
+              event(physical[direction]); bios_poll(machine_bios(m));
+              assert(x86_run(cpu)==X86_STOP_HLT);
+              if (api) assert((cpu->r[R_BX]&0xff)==0 && (cpu->r[R_AX]&0xff)==scans[orient][direction]);
+              else assert(cpu->r[R_AX]==(scans[orient][direction]<<8));
+            }
+          }
+          event(S40_KEYCODE_SOFT_RIGHT); h->input_poll(h->ctx); /* portrait again */
+        }
+        machine_reset(m);
     }
     /* Landscape guest mode 13h remains 320x200 plus its separate bar. */
     event(S40_KEYCODE_SOFT_RIGHT); h->input_poll(h->ctx);

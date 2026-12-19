@@ -9,7 +9,7 @@
  *     --keys MASK     initial key mask (uint64)
  *     --key-after N   keys visible only after N input polls (block test)
  *     --screen FILE   dump final screen as PGM
- *     --script STR    inject ASCII keystrokes (newline becomes Enter)
+ *     --script STR    ASCII keystrokes; bytes 1..4 mean up/down/left/right
  *     --dump-text     print the B800 text screen
  *     --max-ms N      run budget (default 10000)
  */
@@ -29,23 +29,29 @@ static int script_key(x86 *c, unsigned char ch) {
     const char *p;
     unsigned char scan = 0;
     uint16_t head, tail, next;
-    if (ch == '\n') ch = '\r';
-    p = strchr(letters, ch >= 'A' && ch <= 'Z' ? ch + ('a'-'A') : ch);
-    if (p && ch) scan = scans[p - letters];
-    else if (ch >= '1' && ch <= '9') scan = (unsigned char)(2 + ch - '1');
-    else if (ch == '0') scan = 0x0b;
-    else if (ch == ' ') scan = 0x39;
-    else if (ch == '\r') scan = 0x1c;
-    else if (ch == '\b') scan = 0x0e;
-    else if (ch == 0x1b) scan = 0x01;
-    else if (ch == '.') scan = 0x34;
-    else if (ch == '/') scan = 0x35;
-    else if (ch == '\\') scan = 0x2b;
-    else if (ch == ':') scan = 0x27;
-    else if (ch == '-') scan = 0x0c;
-    else if (ch == '*') scan = 0x37;
-    else if (ch == '=') scan = 0x0d;
-    else return -1;
+    if (ch >= 1 && ch <= 4) {
+        static const unsigned char arrow_scans[] = {0x48, 0x50, 0x4b, 0x4d};
+        scan = arrow_scans[ch - 1];
+        ch = 0;
+    } else {
+        if (ch == '\n') ch = '\r';
+        p = strchr(letters, ch >= 'A' && ch <= 'Z' ? ch + ('a'-'A') : ch);
+        if (p && ch) scan = scans[p - letters];
+        else if (ch >= '1' && ch <= '9') scan = (unsigned char)(2 + ch - '1');
+        else if (ch == '0') scan = 0x0b;
+        else if (ch == ' ') scan = 0x39;
+        else if (ch == '\r') scan = 0x1c;
+        else if (ch == '\b') scan = 0x0e;
+        else if (ch == 0x1b) scan = 0x01;
+        else if (ch == '.') scan = 0x34;
+        else if (ch == '/') scan = 0x35;
+        else if (ch == '\\') scan = 0x2b;
+        else if (ch == ':') scan = 0x27;
+        else if (ch == '-') scan = 0x0c;
+        else if (ch == '*') scan = 0x37;
+        else if (ch == '=') scan = 0x0d;
+        else return -1;
+    }
     head = x86_read16(c, 0x41a); tail = x86_read16(c, 0x41c);
     next = (uint16_t)(tail + 2); if (next >= 0x43e) next = 0x41e;
     if (next == head) return 0;
