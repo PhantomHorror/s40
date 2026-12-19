@@ -1,6 +1,6 @@
 /* Check a large independently populated FAT12 file past the 1.44 MB mark. */
-    .arch i8086
     .code16
+    .arch i8086
     .global _start
 _start:
     movw $0x3d00, %ax

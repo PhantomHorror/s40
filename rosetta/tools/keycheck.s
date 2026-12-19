@@ -1,6 +1,6 @@
 /* KEYCHECK.COM: show BIOS words or DOS character bytes, including arrows. */
-    .arch i8086
     .code16
+    .arch i8086
     .global _start
 _start:
     movw $intro, %dx
