@@ -73,6 +73,13 @@ int main(void) {
     CHECK(fb[2 * w + 316] == 0xffff && fb[2 * w + 317] == 0);
     x86_write16(c, 0xb8000 + 79 * 2, 0x4020); bios_present(b);
     CHECK(fb[316] == 0xf800 && fb[319] == 0xf800);
+    /* CP437 box drawing must remain connected in compressed view. */
+    x86_write16(c, 0xb8000 + 2, 0x0fc4); /* horizontal */
+    x86_write16(c, 0xb8000 + 4, 0x0fc4);
+    x86_write16(c, 0xb8000 + 6, 0x0fb3); /* vertical */
+    bios_present(b);
+    for (i = 4; i < 12; i++) CHECK(fb[4 * w + i] == 0xffff);
+    CHECK(fb[13] != 0 && fb[7 * w + 13] != 0);
     /* Full-width cursor must also land in the final compressed cell. */
     c->r[R_AX] = 0x0200; c->r[R_BX] = 0; c->r[R_DX] = 79;
     bios_int(b, c, 0xe0); bios_present(b);
@@ -83,6 +90,10 @@ int main(void) {
 
     x86_write8(c, 0xafa00, 0x5a);
     c->r[R_AX] = 0x0013; bios_int(b, c, 0xe0);
+    /* Mode 13h teletype uses the same left-to-right glyph convention. */
+    c->r[R_AX] = 0x0e43; c->r[R_BX] = 0; bios_int(b, c, 0xe0);
+    CHECK(x86_read8(c, 0xa0000 + 2 * 320) == 15);
+    CHECK(x86_read8(c, 0xa0000 + 2 * 320 + 6) == 0);
     CHECK(x86_read8(c, 0xafa00) == 0x5a);
     c->r[R_AX] = 0x0c05; c->r[R_CX] = 0; c->r[R_DX] = 200;
     bios_int(b, c, 0xe0);

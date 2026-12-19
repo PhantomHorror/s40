@@ -10,6 +10,11 @@
 #include <string.h>
 
 #include "../third_party/font8x8/font8x8_basic.h"
+#include "../third_party/font8x8/cp437_extended.h"
+
+static const uint8_t *dos_glyph(uint8_t ch) {
+    return ch < 128 ? (const uint8_t *)font8x8_basic[ch] : font8x8_cp437_extended[ch - 128];
+}
 
 /* ------------------------------------------------------------- ROM ------ */
 /* Physical F000:xxxx — private dispatch vectors E0h-E3h, DOS E4h-E5h.
@@ -236,13 +241,13 @@ static void scroll_down(bios *b, int t, int l, int d, int r, uint8_t attr) {
 static void gfx_draw_char(bios *b, int col, int row, uint8_t ch, uint8_t color) {
     /* Mode 13h teletype: draw an 8x8 glyph at pixel (col*8, row*8). */
     x86 *c = b->c;
-    const uint8_t *glyph = (const uint8_t *)font8x8_basic[ch & 0x7F];
+    const uint8_t *glyph = dos_glyph(ch);
     int y, x;
     uint32_t origin = 0xA0000u + (uint32_t)row * 8u * 320u + (uint32_t)col * 8u;
     for (y = 0; y < 8; y++) {
         uint8_t bits = glyph[y];
         for (x = 0; x < 8; x++)
-            if (bits & (uint8_t)(0x80 >> x))
+            if (bits & (uint8_t)(1u << x))
                 x86_write8(c, origin + (uint32_t)y * 320u + (uint32_t)x, color);
     }
 }
@@ -869,7 +874,7 @@ static void present_wrapped_text(bios *b, uint16_t *fb, int w, int h) {
         for (c = segments[n].first; c < segments[n].end; c++) {
             uint32_t a = base + (uint32_t)(r * b->cols + c) * 2;
             uint8_t ch = b->c->mem[a], attr = b->c->mem[a + 1];
-            const uint8_t *glyph = (const uint8_t *)font8x8_basic[ch & 0x7f];
+            const uint8_t *glyph = dos_glyph(ch);
             uint16_t fg = ega16_565[attr & 15], bg = ega16_565[(attr >> 4) & 7];
             for (y = 0; y < cell_h; y++) {
                 uint16_t *dst = fb + (line * cell_h + y) * w + (c - segments[n].first) * 8;
@@ -943,7 +948,7 @@ void bios_present(bios *b) {
             for (c = 0; c < vis_cols && c + pan < b->cols; c++) {
                 uint32_t a = text_phys(b) + (uint32_t)(r * b->cols + c + pan) * 2;
                 uint8_t ch = b->c->mem[a], attr = b->c->mem[a + 1];
-                const uint8_t *glyph = (const uint8_t *)font8x8_basic[ch & 0x7F];
+                const uint8_t *glyph = dos_glyph(ch);
                 uint8_t bits = glyph[y & 7];
                 uint16_t fg = ega16_565[attr & 0x0F];
                 uint16_t bg = ega16_565[(attr >> 4) & 0x07];

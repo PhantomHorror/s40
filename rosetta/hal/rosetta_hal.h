@@ -14,11 +14,11 @@
  *  - Input: an abstract key mask; DOS-side mapping (T9, virtual QWERTY)
  *    lives above the HAL.
  *  - Storage: ONE block device (the SD card image / host file) with
- *    512-byte sectors — it is the A: FAT12/16 volume.  The C: volume is
+ *    512-byte sectors — it is the A: FAT12 volume.  The C: volume is
  *    the host namespace below (fs_*), not a block device.
  *  - cache_sync() MUST perform D-cache clean + I-cache invalidation over the
  *    range so JIT code becomes executable (RM-217: the discovered firmware
- *    helper, see docs/PHASE0.md §1.3).  Host profiles may no-op.
+ *    helper only if resolved and verified). The interpreter does not need it.
  */
 #ifndef ROSETTA_HAL_H
 #define ROSETTA_HAL_H
@@ -78,8 +78,8 @@ typedef struct rosetta_hal {
      * no-op only when ROSETTA_JIT is disabled). */
     void (*cache_sync)(void *ctx, void *start, uint32_t len);
 
-    /* Memory: ordinary host allocation is fine for both profiles; JIT code
-     * pages must be writable (they are, on these targets). */
+    /* Memory: ordinary host allocation. Executable permissions and cache
+     * coherence for generated code must be established before enabling JIT. */
     void *(*alloc)(void *ctx, uint32_t size);
     void (*free)(void *ctx, void *ptr);
 

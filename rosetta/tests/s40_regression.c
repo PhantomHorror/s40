@@ -4,6 +4,7 @@
 #include "s40/runtime.h"
 #include "s40/video.h"
 #include "firmware/bindings.h"
+#include "firmware/files.h"
 #include <assert.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -14,25 +15,39 @@ static s40_event events[128];
 static unsigned in_head, in_tail;
 static uint32_t now, result[FW_API_DESCRIPTOR + API_CACHE_SYNC + 1];
 uint32_t *s40_result = result;
-static int closed, opened_flags;
+static int closed, opened_flags, video_open_fails, video_closed, presented;
+static int disk_enabled, disk_offset, disk_closed, disk_short;
+static unsigned char disk_bytes[2048];
 static uint16_t opened_path[256];
 void s40_pump(void) {}
 int s40_poll_event(s40_event *e) { if(in_head==in_tail) return 0; *e=events[in_head++]; return 1; }
 uint32_t s40_uptime_ms(void) { return now; }
 void s40_set_root(const char *p) { (void)p; }
-uint16_t *s40_video_open(unsigned w,unsigned h) { assert(w==240&&h==320); return panel; }
+uint16_t *s40_video_open(unsigned w,unsigned h) { assert(w==240&&h==320); return video_open_fails ? NULL : panel; }
 void s40_video_set_scale(unsigned scale) { assert(scale==S40_VIDEO_NATIVE); }
-int s40_video_present(void) { return 0; }
-void s40_video_close(void) {}
+int s40_video_present(void) { presented++; return 0; }
+void s40_video_close(void) { video_closed++; }
 int fw_filesys_open(const uint16_t *p,unsigned f,unsigned m) {
     unsigned i=0; (void)m; opened_flags=(int)f;
     while ((opened_path[i]=p[i]) != 0 && i<254) i++;
-    return 0; /* firmware descriptor zero is valid */
+    if (p[11]=='A' && p[12]=='.') return disk_enabled ? 0 : -1;
+    return 1;
 }
-int fw_filesys_close(int fd) { assert(fd==0); closed++; return 0; }
-int fw_filesys_read(int fd,void *p,unsigned n) { (void)fd;(void)p;(void)n;return 0; }
-int fw_filesys_write(int fd,const void *p,unsigned n) { (void)fd;(void)p;return (int)n; }
-int fw_filesys_lseek(int fd,int off,int whence) { (void)fd;(void)whence;return off; }
+int fw_filesys_close(int fd) { if(fd==0) disk_closed++; else { assert(fd==1); closed++; } return 0; }
+int fw_filesys_read(int fd,void *p,unsigned n) {
+    if(fd!=0) return 0;
+    if(disk_short || disk_offset<0 || n>sizeof(disk_bytes)-(unsigned)disk_offset) return 0;
+    memcpy(p,disk_bytes+disk_offset,n); disk_offset+=(int)n; return (int)n;
+}
+int fw_filesys_write(int fd,const void *p,unsigned n) {
+    if(fd!=0) return (int)n;
+    if(disk_short || disk_offset<0 || n>sizeof(disk_bytes)-(unsigned)disk_offset) return 0;
+    memcpy(disk_bytes+disk_offset,p,n); disk_offset+=(int)n; return (int)n;
+}
+int fw_filesys_lseek(int fd,int off,int whence) {
+    if(fd==0) { if(whence!=0 || off<0 || off>(int)sizeof(disk_bytes)) return -1; disk_offset=off; }
+    return off;
+}
 int fw_filesys_unlink(const uint16_t *p) { (void)p;return 0; }
 int fw_filesys_mkdir(const uint16_t *p,unsigned mode) { (void)p;(void)mode;return 0; }
 static void event_type(int key, int type) {
@@ -45,7 +60,10 @@ int main(void) {
     rosetta_hal *h; uint16_t k,*p; int w,height,fd,i; machine *m;
     assert(s); h=s40_rosetta_hal(s);
     p=h->video_lock(h->ctx,&w,&height); assert(w==320 && height==200);
-    p[0]=0xf800; h->video_present(h->ctx); assert(panel[239]==0xf800);
+    p[0]=0xf800; h->video_present(h->ctx); assert(panel[239]==0xf800 && presented==1);
+    h->video_present(h->ctx); assert(presented==1); /* identical frame */
+    p[1]=0x001f; h->video_present(h->ctx); assert(presented==2);
+    now+=1001; h->video_present(h->ctx); assert(presented==3); /* refresh */
     /* On the counterclockwise-held handset, physical left is screen down. */
     event(S40_KEYCODE_SOFT_LEFT); event(S40_KEYCODE_LEFT); event(S40_KEYCODE_SELECT);
     h->input_poll(h->ctx); assert(h->key_read(h->ctx,&k) && k==0x1e61);
@@ -55,7 +73,7 @@ int main(void) {
     assert(h->fit_text == ROSETTA_TEXT_FIT && !h->key_read(h->ctx,&k));
     event(S40_KEYCODE_SELECT); h->input_poll(h->ctx);
     assert(h->fit_text == ROSETTA_TEXT_WRAP);
-    event(S40_KEYCODE_DOWN); event(S40_KEYCODE_LEFT); event(S40_KEYCODE_SOFT_LEFT);
+    event(S40_KEYCODE_DOWN); event(S40_KEYCODE_LEFT); event(S40_KEYCODE_LEFT); event(S40_KEYCODE_SOFT_LEFT);
     h->input_poll(h->ctx);
     event(S40_KEYCODE_SOFT_RIGHT); h->input_poll(h->ctx);
     p=h->video_lock(h->ctx,&w,&height); assert(w==240 && height==280);
@@ -89,7 +107,7 @@ int main(void) {
     assert(h->key_read(h->ctx,&k) && k==0x1071);
     for(i=0;i<3;i++) event(S40_KEYCODE_DOWN);
     for(i=0;i<7;i++) event(S40_KEYCODE_RIGHT);
-    event(S40_KEYCODE_SELECT); event(S40_KEYCODE_DOWN); event(S40_KEYCODE_SELECT);
+    event(S40_KEYCODE_SELECT); event(S40_KEYCODE_DOWN); event(S40_KEYCODE_DOWN); event(S40_KEYCODE_SELECT);
     h->input_poll(h->ctx); assert(h->key_read(h->ctx,&k) && k==0x1709);
     /* View toggle: keyboard row 4, V after Escape. Changes presentation
      * only and must not emit a guest keystroke. */
@@ -99,6 +117,13 @@ int main(void) {
     assert(h->fit_text == ROSETTA_TEXT_FIT && !h->key_read(h->ctx,&k));
     event(S40_KEYCODE_SELECT); h->input_poll(h->ctx);
     assert(h->fit_text == ROSETTA_TEXT_WRAP && !h->key_read(h->ctx,&k));
+    /* Fifth row contains literal underscore, Tab and F1. */
+    event(S40_KEYCODE_DOWN); event(S40_KEYCODE_RIGHT); event(S40_KEYCODE_SELECT);
+    event(S40_KEYCODE_RIGHT); event(S40_KEYCODE_SELECT);
+    event(S40_KEYCODE_RIGHT); event(S40_KEYCODE_SELECT); h->input_poll(h->ctx);
+    assert(h->key_read(h->ctx,&k) && k==0x0c5f);
+    assert(h->key_read(h->ctx,&k) && k==0x0f09);
+    assert(h->key_read(h->ctx,&k) && k==0x3b00);
     event(S40_KEYCODE_SOFT_LEFT); h->input_poll(h->ctx);
     fd=h->fs_open(h->ctx,"COMMAND.COM",0); assert(fd==1 && opened_flags==0);
     assert(opened_path[0]=='E' && opened_path[1]==':' && opened_path[11]=='C');
@@ -117,11 +142,28 @@ int main(void) {
     assert(panel[319*240 + (239-199)] == 0xa800);
     for(i=0;i<20;i++) event(S40_KEYCODE_UP);
     bios_poll(machine_bios(m));
-    for(i=0;i<15;i++) { assert(bios_key_poll(machine_bios(m),&k)==0 && k==0x4800); }
+    for(i=0;i<15;i++) { assert(bios_key_poll(machine_bios(m),&k)==0 && k==0x4b00); }
     bios_poll(machine_bios(m));
-    for(i=0;i<5;i++) { assert(bios_key_poll(machine_bios(m),&k)==0 && k==0x4800); }
+    for(i=0;i<5;i++) { assert(bios_key_poll(machine_bios(m),&k)==0 && k==0x4b00); }
     assert(bios_key_poll(machine_bios(m),&k)<0);
     machine_destroy(m); s40_rosetta_destroy(s);
+    assert(video_closed==1 && disk_closed==0);
+    /* A: uses firmware fd zero, does not create/truncate, and fails short I/O. */
+    disk_enabled=1; memset(disk_bytes,0,sizeof disk_bytes);
+    s=s40_rosetta_create("E:\\ROSETTA\\"); assert(s); h=s40_rosetta_hal(s);
+    assert(opened_flags==FW_FILE_READ_WRITE && opened_path[11]=='A');
+    { unsigned char in[512], out[512]; memset(in,0xa5,sizeof in); memset(out,0,sizeof out);
+      assert(h->storage_write(h->ctx,2,1,in)==0);
+      assert(h->storage_read(h->ctx,2,1,out)==0 && memcmp(in,out,512)==0);
+      assert(h->storage_read(h->ctx,0,0,out)<0);
+      assert(h->storage_read(h->ctx,0xffffffffu,1,out)<0);
+      assert(h->storage_write(h->ctx,0,0xffffffffu,in)<0);
+      disk_short=1; assert(h->storage_read(h->ctx,0,1,out)<0);
+      assert(h->storage_write(h->ctx,0,1,in)<0); disk_short=0;
+    }
+    s40_rosetta_destroy(s); assert(disk_closed==1 && video_closed==2);
+    video_open_fails=1; assert(!s40_rosetta_create("E:\\ROSETTA\\"));
+    assert(video_closed==2 && disk_closed==1);
     puts("PASS S40 HAL host-model regressions");
     return 0;
 }

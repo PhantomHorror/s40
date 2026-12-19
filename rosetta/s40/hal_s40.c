@@ -21,8 +21,10 @@ struct s40_rosetta {
     rosetta_hal hal;
     char root[96];
     int files[S40_FILES];
-    FILE *disk;
-    uint16_t *pixels, *panel;
+    int disk;
+    uint16_t *pixels, *panel, *bar;
+    int frame_dirty, bar_y;
+    uint32_t last_present;
     int landscape, keyboard, row, col, ctrl, alt;
     uint16_t keys[KEY_QUEUE];
     unsigned head, tail;
@@ -76,16 +78,18 @@ static void commit_tap(s40_rosetta *s) {
     s->tap_key = -1;
 }
 /* Values above ASCII denote modifier keys in the on-screen keyboard. */
-enum { VK_CTRL = 256, VK_ALT, VK_VIEW };
-static const int keyboard[4][12] = {
+enum { VK_CTRL = 256, VK_ALT, VK_VIEW, VK_TAB, VK_F1 };
+static const int keyboard[5][12] = {
     {'q','w','e','r','t','y','u','i','o','p',0,0},
     {'a','s','d','f','g','h','j','k','l',0,0,0},
     {'z','x','c','v','b','n','m',' ','*','#','=',0},
-    {'\\',':','.','/','-',13,8,VK_CTRL,VK_ALT,27,VK_VIEW,0}
+    {'\\',':','.','/','-',13,8,VK_CTRL,VK_ALT,27,VK_VIEW,0},
+    {VK_TAB,VK_F1,VK_F1+1,VK_F1+2,VK_F1+3,VK_F1+4,VK_F1+5,
+     VK_F1+6,VK_F1+7,VK_F1+8,VK_F1+9,'_'}
 };
-static const int key_counts[4] = {10,9,11,11};
+static const int key_counts[5] = {10,9,11,11,12};
 static void move_selection(s40_rosetta *s, int dx, int dy) {
-    s->row = (s->row + dy + 4) % 4;
+    s->row = (s->row + dy + 5) % 5;
     s->col = (s->col + dx + key_counts[s->row]) % key_counts[s->row];
 }
 static void toggle_text_view(s40_rosetta *s) {
@@ -96,6 +100,8 @@ static void activate(s40_rosetta *s) {
     if (key == VK_CTRL) s->ctrl = !s->ctrl;
     else if (key == VK_ALT) s->alt = !s->alt;
     else if (key == VK_VIEW) toggle_text_view(s);
+    else if (key == VK_TAB) enqueue(s, 0x0f09);
+    else if (key >= VK_F1 && key <= VK_F1 + 9) enqueue(s, (uint16_t)((0x3b + key - VK_F1) << 8));
     else emit(s, key);
 }
 static void star_hold(s40_rosetta *s, uint32_t now) {
@@ -121,6 +127,7 @@ static uint64_t input_poll(void *v) {
     s40_pump();
     while (s40_poll_event(&e)) {
         int k;
+        if (e.category == S40_EVENT_FOCUS) s->frame_dirty = 1;
         if (e.category == S40_EVENT_FOCUS && e.type == S40_FOCUS_LOST) {
             commit_tap(s); s->ctrl = s->alt = 0;
             s->star_down = s->star_held = 0;
@@ -164,6 +171,7 @@ static uint64_t input_poll(void *v) {
             s->tap_at = now;
         } else {
             commit_tap(s);
+            k = keyboard_direction(s, k); /* arrows follow the displayed orientation */
             if (k == S40_KEYCODE_UP) enqueue(s, 0x4800);
             else if (k == S40_KEYCODE_DOWN) enqueue(s, 0x5000);
             else if (k == S40_KEYCODE_LEFT) enqueue(s, 0x4b00);
@@ -183,9 +191,13 @@ static uint16_t *video_lock(void *v, int *w, int *h) {
     *h = s->landscape ? 200 : 280;
     return s->pixels;
 }
+static void panel_pixel(s40_rosetta *s, int x, int y, uint16_t color) {
+    uint16_t *dst = s->landscape ? s->panel + x * 240 + (239 - y) : s->panel + y * 240 + x;
+    if (*dst != color) { *dst = color; s->frame_dirty = 1; }
+}
 static void pixel(s40_rosetta *s, int x, int y, uint16_t color) {
-    if (s->landscape) s->panel[x * 240 + (239 - y)] = color;
-    else s->panel[y * 240 + x] = color;
+    if (s->bar && y >= s->bar_y) s->bar[(y - s->bar_y) * (s->landscape ? 320 : 240) + x] = color;
+    else panel_pixel(s, x, y, color);
 }
 static void character(s40_rosetta *s, int x, int y, char ch, uint16_t color) {
     const uint8_t *glyph = (const uint8_t *)font8x8_basic[(unsigned char)ch & 127];
@@ -199,19 +211,23 @@ static void label(s40_rosetta *s, int x, int y, const char *p, uint16_t color) {
 static void present(void *v) {
     s40_rosetta *s = v;
     int x,y, w=s->landscape?320:240, guest_h=s->landscape?200:280;
+    uint16_t bar[320 * 40];
+    s->bar = NULL;
     for (y=0;y<guest_h;y++) for (x=0;x<w;x++) pixel(s,x,y,s->pixels[y*w+x]);
+    s->bar = bar; s->bar_y = guest_h;
     for (y=guest_h;y<guest_h+40;y++) for (x=0;x<w;x++) pixel(s,x,y,0x2104);
     if (s->keyboard) {
         int r,c;
-        for (r=0;r<4;r++) for (c=0;c<key_counts[r];c++) {
+        for (r=0;r<5;r++) for (c=0;c<key_counts[r];c++) {
             int k=keyboard[r][c]; char text[4]; const char *p=text;
             if (k==VK_CTRL) p="^"; else if (k==VK_ALT) p="@"; else if (k==VK_VIEW) p="V";
+            else if (k==VK_TAB) p="T";
+            else if (k>=VK_F1 && k<=VK_F1+9) { text[0]='F'; text[1]=(char)('1'+k-VK_F1); text[2]=0; if (k==VK_F1+9) text[1]='0'; }
             else if (k==13) p="E"; else if (k==8) p="B"; else if (k==27) p="X";
-            else if (k==' ') p="_"; else { text[0]=(char)k; text[1]=0; }
+            else if (k==' ') p="S"; else { text[0]=(char)k; text[1]=0; }
             label(s,c*16,guest_h+r*8,p,(r==s->row && c==s->col)?0xffe0:
                   ((k==VK_CTRL && s->ctrl) || (k==VK_ALT && s->alt))?0x07e0:0xffff);
         }
-        label(s,0,guest_h+32,"E Ent B Bk X Esc V View ^C @A",0x7bef);
     } else {
         char status[40];
         if (s->tap_key >= 0) snprintf(status,sizeof status,"T9: %c",taps[s->tap_key][s->tap_index]);
@@ -219,8 +235,15 @@ static void present(void *v) {
         label(s,0,guest_h,status,0xffff);
         label(s,0,guest_h+8,"#=Back  Select=Enter",0x7bef);
         label(s,0,guest_h+16,"Hold *=View  Tap *=*",0xffff);
+        label(s,0,guest_h+24,s->disk>=0?"A.IMG open":"A.IMG unavailable",0x7bef);
     }
-    (void)s40_video_present();
+    s->bar = NULL;
+    for (y=0;y<40;y++) for (x=0;x<w;x++) panel_pixel(s,x,guest_h+y,bar[y*w+x]);
+    /* Refresh periodically as well, so an external foreground redraw does not
+     * leave stale LCD content. Never clear dirty after a failed present. */
+    if (s->frame_dirty || (uint32_t)(s40_uptime_ms()-s->last_present) >= 1000) {
+        if (s40_video_present() == 0) { s->frame_dirty = 0; s->last_present = s40_uptime_ms(); }
+    }
 }
 static uint64_t ticks(void *v) {
     s40_rosetta *s=v; uint32_t n=s40_uptime_ms();
@@ -234,15 +257,22 @@ static void cache_sync(void *v, void *p, uint32_t n) {
     sync_fn sync = (sync_fn)(uintptr_t)s40_result[FW_API_DESCRIPTOR + API_CACHE_SYNC];
     (void)v; if (sync) sync(p,n);
 }
+static int storage_transfer(s40_rosetta *s, uint32_t lba, uint32_t count, void *buf, int write) {
+    uint32_t off, bytes;
+    int n;
+    if (s->disk < 0 || !count || !buf || lba > (uint32_t)INT_MAX / 512) return -1;
+    off = lba * 512;
+    if (count > ((uint32_t)INT_MAX - off) / 512) return -1;
+    bytes = count * 512;
+    if (fw_filesys_lseek(s->disk, (int)off, SEEK_SET) != (int)off) return -1;
+    n = write ? fw_filesys_write(s->disk, buf, bytes) : fw_filesys_read(s->disk, buf, bytes);
+    return n == (int)bytes ? 0 : -1;
+}
 static int storage_read(void *v,uint32_t lba,uint32_t count,void *buf) {
-    s40_rosetta *s=v;
-    if (!s->disk || lba > (uint32_t)LONG_MAX/512 || count > (uint32_t)INT_MAX/512) return -1;
-    return fseek(s->disk,(long)lba*512,SEEK_SET)==0 && fread(buf,512,count,s->disk)==count ? 0:-1;
+    return storage_transfer(v,lba,count,buf,0);
 }
 static int storage_write(void *v,uint32_t lba,uint32_t count,const void *buf) {
-    s40_rosetta *s=v;
-    if (!s->disk || lba > (uint32_t)LONG_MAX/512 || count > (uint32_t)INT_MAX/512) return -1;
-    return fseek(s->disk,(long)lba*512,SEEK_SET)==0 && fwrite(buf,512,count,s->disk)==count ? 0:-1;
+    return storage_transfer(v,lba,count,(void *)buf,1);
 }
 static int audio_write(void *v,const int16_t *p,int n,int rate) {
     (void)v; (void)p; (void)n; (void)rate; return 0; /* no speaker producer yet */
@@ -300,13 +330,18 @@ s40_rosetta *s40_rosetta_create(const char *root) {
     s40_rosetta *s; int i; size_t n;
     if (!root || (n=strlen(root))<3 || n>=96 || root[1]!=':' || root[n-1]!='\\') return NULL;
     s=calloc(1,sizeof *s); if(!s) return NULL;
+    s->disk=-1; s->frame_dirty=1;
     memcpy(s->root,root,n+1); s->tap_key=-1; s->landscape=1;
     for(i=0;i<S40_FILES;i++) s->files[i]=-1;
     s->pixels=calloc(320*280,sizeof *s->pixels);
     s->panel=s40_video_open(240,320);
     if(!s->pixels || !s->panel) { s40_rosetta_destroy(s); return NULL; }
     s40_video_set_scale(S40_VIDEO_NATIVE);
-    s40_set_root(root); s->disk=fopen("A.IMG","r+b");
+    {
+        uint16_t path[FW_FILE_PATH_UNITS];
+        if (path16(s,"A.IMG",path))
+            s->disk=fw_filesys_open(path,FW_FILE_READ_WRITE,FW_FILE_OWNER_READ_WRITE);
+    }
     s->hal.ctx=s; s->hal.video_lock=video_lock; s->hal.video_present=present;
     s->hal.input_poll=input_poll; s->hal.key_read=queued_key;
     s->hal.fit_text=ROSETTA_TEXT_WRAP;
@@ -322,7 +357,8 @@ s40_rosetta *s40_rosetta_create(const char *root) {
 void s40_rosetta_destroy(s40_rosetta *s) {
     int i; if(!s) return;
     for(i=0;i<S40_FILES;i++) if(s->files[i]>=0) fw_filesys_close(s->files[i]);
-    if(s->disk) fclose(s->disk);
-    s40_video_close(); free(s->pixels); free(s);
+    if(s->disk >= 0) fw_filesys_close(s->disk);
+    if(s->panel) s40_video_close();
+    free(s->pixels); free(s);
 }
 rosetta_hal *s40_rosetta_hal(s40_rosetta *s) { return s?&s->hal:NULL; }

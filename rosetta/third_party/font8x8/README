@@ -77,3 +77,7 @@ Original header:
 ;
 
 
+
+Rosetta's cp437_extended.h selects glyphs from upstream font8x8 extended Latin,
+Greek, box, block and miscellaneous headers and maps them to DOS CP437 bytes.
+Glyphs not supplied by those headers use the question-mark fallback.

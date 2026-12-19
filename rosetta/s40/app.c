@@ -13,7 +13,7 @@ int s40_app_main(void) {
     if (!m) { s40_rosetta_destroy(context); s40_error("Out of memory"); return 1; }
     if (machine_load(m, "C:\\COMMAND.COM", "") != 0) {
         machine_destroy(m); s40_rosetta_destroy(context);
-        s40_error("Missing E:\\ROSETTA\\COMMAND.COM"); return 1;
+        s40_error("Cannot load E:\\ROSETTA\\COMMAND.COM"); return 1;
     }
     machine_set_instruction_slice(m, 20000);
     rc = machine_run(m, 0);

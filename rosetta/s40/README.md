@@ -23,18 +23,30 @@ JAR. `rosetta/tests/build_cmdcom.sh` builds the latter from repository sources.
   and break at spaces; colored and active cursor rows keep fixed-column wraps.
   This changes the view, not DOS's screen memory. Programs that rely on exact
   columns or spacing can use the compressed 80-column view instead. Graphics
-  mode remains 320x200 in landscape.
+  mode remains 320x200 in landscape. Wrapped text is not suitable for
+  position-dependent DOS setup screens; switch to compressed view for those.
+  Text includes CP437 box-drawing glyphs, though a few extended mathematical
+  glyphs still fall back to `?` and setup program compatibility is unverified.
 * Without the keyboard, D-pad supplies PC arrows, center supplies Enter, `#`
   supplies Backspace and digits use multi-tap (commit after 750 ms). Tap `*`
   for a literal asterisk; hold `*` for 750 ms to switch wrapped/compressed text,
   even when the on-screen keyboard is closed. In the keyboard, use D-pad and
   center; in landscape, directions follow the rotated screen (turn the phone
   counterclockwise). Digits and `#` also work while the keyboard is visible.
-  `_` is Space, E Enter, B Backspace, X Escape, V switches text views, ^ Ctrl
-  and @ Alt. Long-press and directional mappings need handset validation.
+  S is Space, E Enter, B Backspace, X Escape, V switches text views, ^ Ctrl
+  and @ Alt. The fifth row has T (Tab), F1 through F9, F0 (F10), and a literal
+  underscore `_`. Close the keyboard to send D-pad arrows to DOS; in landscape
+  those arrows also follow the rotated screen. The BIOS queue supports arrows,
+  but programs using direct keyboard hardware rather than BIOS are not yet
+  supported. Long-press and directional mappings need handset validation.
   Ctrl/Alt are one-shot and change the emitted BIOS key word;
   they do **not** yet emulate physical modifier make/break or BIOS shift-state
   flags, so programs that inspect modifier state may not work.
+* The status bar reports whether optional `A.IMG` opened for read/write; this
+  does not validate its FAT12 contents. A: uses a FAT12 floppy image, while C:
+  remains loose host files. Startup still loads C: COMMAND.COM; it does not
+  boot or fall back to the image. FAT16 and C.IMG are not implemented. Host
+  FAT12 tests do not prove phone firmware I/O or safe recovery after a power loss.
 * The current SDK firmware bindings have no directory enumeration or rmdir.
   These operations deliberately fail; C: `DIR` and `CD` therefore do not work.
   Rename and atomic create-new are also unavailable: the published binding has
@@ -58,3 +70,8 @@ RAM requires measurement; no 5–6 MiB device-budget claim is made.
 `rosetta/tests/run_tests.sh` includes host-modeled SDK tests for orientation,
 input queues, descriptor zero and safe failure of unsupported operations. These
 exercise adapter logic, not real firmware, physical keys, timing or the LCD.
+
+The Rosetta app uses the common default native image/allocation budget, rather
+than `NATIVE_PAYLOAD_BUDGET=1`. These are build/loader guards, not a measured
+phone memory ceiling. Rotation is selected at runtime by the right softkey;
+the landscape transform is fixed counterclockwise.
