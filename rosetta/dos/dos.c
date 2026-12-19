@@ -2205,8 +2205,8 @@ redo:
         uint16_t key;
         if (!con_has(d)) return block_here(c);
         if (con_pop(d, &key) != 0) goto redo;
-        c->r[R_AX] = key;
-        if ((uint8_t)key >= 0x20 || key == '\r' || key == 0x08)
+        c->r[R_AX] = (uint16_t)((c->r[R_AX] & 0xFF00) | (uint8_t)key);
+        if ((uint8_t)key >= 0x20 || (uint8_t)key == '\r' || (uint8_t)key == 0x08)
             con_echo(d, (uint8_t)key);
         return DOS_OK;
     }
@@ -2223,7 +2223,7 @@ redo:
             } else {
                 ret_flags(c, (uint16_t)(c->flags & ~F_ZF));
             }
-            c->r[R_AX] = key;
+            c->r[R_AX] = (uint16_t)((c->r[R_AX] & 0xFF00) | (uint8_t)key);
         } else {
             bios_putc(d->b, (uint8_t)dx);
             c->r[R_AX] = (uint16_t)((c->r[R_AX] & 0xFF00) | (dx & 0xFF));
@@ -2233,7 +2233,9 @@ redo:
         uint16_t key;
         if (!con_has(d)) return block_here(c);
         if (con_pop(d, &key) != 0) goto redo;
-        c->r[R_AX] = key;
+        /* DOS character input returns AL, preserving AH. Some programs issue
+         * INT 21h again without reloading AH to fetch an extended scan byte. */
+        c->r[R_AX] = (uint16_t)((c->r[R_AX] & 0xFF00) | (uint8_t)key);
         return DOS_OK;
     }
     case 0x09: {

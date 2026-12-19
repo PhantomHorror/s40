@@ -120,3 +120,11 @@ To exit, open the keyboard and select X (Escape). The tool tests BIOS and DOS
 console input, not keyboard-controller ports or IRQs. An installer can still
 fail even when this diagnostic passes. Both orientations are tested with
 modeled SDK events, not actual firmware or the specific installer.
+
+An optional host integration test runs an English Prince of Persia v1.4
+`SETUP.EXE` and checks menu navigation. Provide your own setup directory,
+including its supporting files: `bash rosetta/tests/test_pop_setup.sh /path/to/game`.
+The script copies the directory into a temporary staging area and runs the
+copy; no game files are supplied here. Different releases or languages may
+have different menu text and may not work with this test. A pass is not a
+handset test.

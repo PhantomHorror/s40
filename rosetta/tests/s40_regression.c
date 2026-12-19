@@ -204,6 +204,36 @@ int main(void) {
           event(S40_KEYCODE_DOWN); bios_poll(machine_bios(m));
           assert(x86_run(cpu)==X86_STOP_HLT && cpu->r[R_BX]==0x5000);
           assert((cpu->flags & (F_IF|F_ZF)) == (F_IF|F_ZF));
+          assert(cpu->r[R_AX] == 0x0600); /* empty: AL=0, AH preserved */
+        }
+        machine_reset(m);
+        /* An application can read both bytes of an extended key by issuing
+         * INT 21h twice without reloading AH. Test all character-input APIs. */
+        {
+          static const int functions[] = {0x01, 0x06, 0x07, 0x08};
+          uint8_t read_twice[] = {0xb4,0x00,0xb2,0xff,0xcd,0x21,0x9c,0x59,
+                                  0x89,0xc3,0xcd,0x21,0x9c,0x5e,0xf4};
+          int f, j, ordinary;
+          for (f=0;f<4;f++) for (ordinary=0;ordinary<2;ordinary++) {
+            machine_reset(m); read_twice[1]=(uint8_t)functions[f];
+            cpu->seg[S_CS]=0x1000; cpu->seg[S_SS]=0x2000;
+            cpu->ip=0x100; cpu->r[R_SP]=0xfffe; cpu->flags=0x202; cpu->budget=100;
+            for (j=0;j<(int)sizeof read_twice;j++) x86_write8(cpu,0x10100+j,read_twice[j]);
+            if (!ordinary) {
+              event(S40_KEYCODE_DOWN); bios_poll(machine_bios(m));
+            } else {
+              /* Two normal BIOS key words, read without reloading AH. */
+              x86_write16(cpu,0x41a,0x41e); x86_write16(cpu,0x41c,0x422);
+              x86_write16(cpu,0x41e,0x1e61); x86_write16(cpu,0x420,0x3062);
+            }
+            assert(x86_run(cpu)==X86_STOP_HLT);
+            assert(cpu->r[R_BX]==((functions[f]<<8)|(ordinary ? 'a' : 0)));
+            assert(cpu->r[R_AX]==((functions[f]<<8)|(ordinary ? 'b' : 0x50)));
+            if (functions[f]==0x06) {
+              assert(!(cpu->r[R_CX]&F_ZF)); /* first byte available, even if 00 */
+              assert(!(cpu->r[R_SI]&F_ZF)); /* second byte available */
+            }
+          }
         }
         machine_reset(m);
         /* All four D-pad directions, in both orientations, reach guest BIOS
