@@ -25,6 +25,12 @@ $CC $CFLAGS -Werror -I../../homebrew/include -I../../homebrew/src/native \
     ../machine.c ../cpu/x86.c ../bios/bios.c ../dos/dos.c
 ./build/s40_regression
 
+echo "== test S40 app lifetime cleanup =="
+$CC $CFLAGS -Werror -I../../homebrew/include -I../../homebrew/src/native \
+    -Ibuild/s40-includes -o build/s40_lifetime_regression \
+    s40_lifetime_regression.c ../s40/app.c
+./build/s40_lifetime_regression
+
 echo "== test disabled-by-default ARMv5 JIT emitter =="
 $CC $CFLAGS -Werror -DROSETTA_JIT -o build/jit_emit_regression \
     jit_emit_regression.c ../jit/armv5.c

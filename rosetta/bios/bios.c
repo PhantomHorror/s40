@@ -77,8 +77,13 @@ static void rom_bytes(x86 *c, uint16_t off, const uint8_t *b, int n) {
  * stub's IRET delivers CF/ZF to the caller.  All native BIOS/DOS vectors
  * are reached through a real `int` (frame present). */
 static void ret_flags(x86 *c, uint16_t f) {
+    uint16_t offset = (uint16_t)(c->r[R_SP] + 4);
+    uint16_t saved = x86_read16_seg(c, S_SS, offset);
+    /* The INT instruction cleared live IF/TF on entry; preserve the caller's
+     * saved values while reporting the service's CF/ZF and other results. */
+    f = (uint16_t)((f & ~(F_IF | F_TF)) | (saved & (F_IF | F_TF)));
     c->flags = f;
-    x86_write16_seg(c, S_SS, (uint16_t)(c->r[R_SP] + 4), f);
+    x86_write16_seg(c, S_SS, offset, f);
 }
 
 static int block_key(x86 *c) {
@@ -357,32 +362,44 @@ static void int10(bios *b, x86 *c) {
             x86_write16(c, BDA + 0x4A, 80);
             x86_write16(c, BDA + 0x4C, 0x1000);
         }
-        x86_write16(c, BDA + 0x50, 0); /* cursor home on all pages */
+        { int i; for (i = 0; i < 8; i++) x86_write16(c, BDA + 0x50 + i * 2, 0); }
         b->page = 0;
         x86_write8(c, BDA + 0x62, 0);
         return;
 
-    case 0x01: /* cursor shape */ return;
-    case 0x02: /* set cursor pos */
-        cursor_set(b, (c->r[R_DX] >> 8) & 0xFF, c->r[R_DX] & 0xFF);
+    case 0x01: /* cursor shape */
+        x86_write16(c, BDA + 0x60, c->r[R_CX]);
         return;
-    case 0x03: /* get cursor shape: CX = CH/CL */
+    case 0x02: { /* set cursor on the page in BH */
+        uint8_t page = (uint8_t)(c->r[R_BX] >> 8) & 7;
+        x86_write16(c, BDA + 0x50 + page * 2, c->r[R_DX]);
+        return;
+    }
+    case 0x03: { /* get cursor position and shape for page BH */
+        uint8_t page = (uint8_t)(c->r[R_BX] >> 8) & 7;
         c->r[R_CX] = x86_read16(c, BDA + 0x60);
+        c->r[R_DX] = x86_read16(c, BDA + 0x50 + page * 2);
         return;
+    }
     case 0x05: /* select page (page 0 only; others alias) */
         b->page = al & 7;
         x86_write8(c, BDA + 0x62, b->page);
         return;
-    case 0x06: /* scroll up */
-        scroll_up(b, (c->r[R_CX] >> 8) & 0xFF, c->r[R_CX] & 0xFF,
-                  (c->r[R_DX] >> 8) & 0xFF, c->r[R_DX] & 0xFF,
-                  (uint8_t)(c->r[R_BX] >> 8));
+    case 0x06: case 0x07: { /* scroll window up/down, AL=0 clears */
+        int top = (c->r[R_CX] >> 8) & 0xff, left = c->r[R_CX] & 0xff;
+        int bottom = (c->r[R_DX] >> 8) & 0xff, right = c->r[R_DX] & 0xff;
+        int lines;
+        if (top >= b->rows || left >= b->cols || top > bottom || left > right) return;
+        if (bottom >= b->rows) bottom = b->rows - 1;
+        if (right >= b->cols) right = b->cols - 1;
+        lines = al;
+        if (!lines || lines > bottom - top + 1) lines = bottom - top + 1;
+        while (lines--) {
+            if (ah == 0x06) scroll_up(b, top, left, bottom, right, (uint8_t)(c->r[R_BX] >> 8));
+            else scroll_down(b, top, left, bottom, right, (uint8_t)(c->r[R_BX] >> 8));
+        }
         return;
-    case 0x07: /* scroll down */
-        scroll_down(b, (c->r[R_CX] >> 8) & 0xFF, c->r[R_CX] & 0xFF,
-                    (c->r[R_DX] >> 8) & 0xFF, c->r[R_DX] & 0xFF,
-                    (uint8_t)(c->r[R_BX] >> 8));
-        return;
+    }
     case 0x08: /* read char+attr */
         cursor_get(b, &row, &col);
         {

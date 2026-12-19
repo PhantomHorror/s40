@@ -25,11 +25,11 @@ struct s40_rosetta {
     uint16_t *pixels, *panel, *bar;
     int frame_dirty, bar_y;
     uint32_t last_present;
-    int landscape, keyboard, row, col, ctrl, alt;
+    int landscape, keyboard, row, col, ctrl, alt, shift;
     uint16_t keys[KEY_QUEUE];
     unsigned head, tail;
-    int tap_key, tap_index;
-    uint32_t tap_at, last_tick, star_at;
+    int tap_key, tap_index, digit_down, digit_held;
+    uint32_t tap_at, digit_at, last_tick, star_at;
     int star_down, star_held;
     uint64_t tick_high;
 };
@@ -64,30 +64,31 @@ static uint8_t scan_code(int ch) {
 static void emit(s40_rosetta *s, int ch) {
     uint8_t scan = scan_code(ch);
     if (!scan) return;
+    if (s->shift && ch >= 'a' && ch <= 'z') ch -= 'a' - 'A';
     if (s->ctrl && ((ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z')))
         ch = (ch & 31);
     if (s->alt) ch = 0;
     enqueue(s, (uint16_t)(scan << 8 | (unsigned char)ch));
-    s->ctrl = s->alt = 0;
+    s->ctrl = s->alt = s->shift = 0;
 }
 static const char *const taps[10] = {
-    " 0", "1.,:-/\\", "abc2", "def3", "ghi4", "jkl5", "mno6", "pqrs7", "tuv8", "wxyz9"
+    " 0", "1.,:-/\\_", "abc2", "def3", "ghi4", "jkl5", "mno6", "pqrs7", "tuv8", "wxyz9"
 };
 static void commit_tap(s40_rosetta *s) {
     if (s->tap_key >= 0) emit(s, taps[s->tap_key][s->tap_index]);
     s->tap_key = -1;
 }
 /* Values above ASCII denote modifier keys in the on-screen keyboard. */
-enum { VK_CTRL = 256, VK_ALT, VK_VIEW, VK_TAB, VK_F1 };
+enum { VK_CTRL = 256, VK_ALT, VK_VIEW, VK_TAB, VK_F1, VK_SHIFT = VK_F1 + 10 };
 static const int keyboard[5][12] = {
     {'q','w','e','r','t','y','u','i','o','p',0,0},
     {'a','s','d','f','g','h','j','k','l',0,0,0},
     {'z','x','c','v','b','n','m',' ','*','#','=',0},
-    {'\\',':','.','/','-',13,8,VK_CTRL,VK_ALT,27,VK_VIEW,0},
+    {'\\',':','.','/','-',13,8,VK_CTRL,VK_ALT,27,VK_VIEW,VK_SHIFT},
     {VK_TAB,VK_F1,VK_F1+1,VK_F1+2,VK_F1+3,VK_F1+4,VK_F1+5,
      VK_F1+6,VK_F1+7,VK_F1+8,VK_F1+9,'_'}
 };
-static const int key_counts[5] = {10,9,11,11,12};
+static const int key_counts[5] = {10,9,11,12,12};
 static void move_selection(s40_rosetta *s, int dx, int dy) {
     s->row = (s->row + dy + 5) % 5;
     s->col = (s->col + dx + key_counts[s->row]) % key_counts[s->row];
@@ -99,10 +100,18 @@ static void activate(s40_rosetta *s) {
     int key = keyboard[s->row][s->col];
     if (key == VK_CTRL) s->ctrl = !s->ctrl;
     else if (key == VK_ALT) s->alt = !s->alt;
+    else if (key == VK_SHIFT) s->shift = !s->shift;
     else if (key == VK_VIEW) toggle_text_view(s);
     else if (key == VK_TAB) enqueue(s, 0x0f09);
     else if (key >= VK_F1 && key <= VK_F1 + 9) enqueue(s, (uint16_t)((0x3b + key - VK_F1) << 8));
     else emit(s, key);
+}
+static void digit_hold(s40_rosetta *s, uint32_t now) {
+    if (s->digit_down >= 0 && !s->digit_held && (uint32_t)(now - s->digit_at) >= 750) {
+        s->tap_key = -1; /* replace the current pending multi-tap character */
+        emit(s, '0' + s->digit_down);
+        s->digit_held = 1;
+    }
 }
 static void star_hold(s40_rosetta *s, uint32_t now) {
     if (s->star_down && !s->star_held && (uint32_t)(now - s->star_at) >= 750) {
@@ -129,12 +138,20 @@ static uint64_t input_poll(void *v) {
         int k;
         if (e.category == S40_EVENT_FOCUS) s->frame_dirty = 1;
         if (e.category == S40_EVENT_FOCUS && e.type == S40_FOCUS_LOST) {
-            commit_tap(s); s->ctrl = s->alt = 0;
+            commit_tap(s); s->ctrl = s->alt = s->shift = 0;
+            s->digit_down = -1; s->digit_held = 0;
             s->star_down = s->star_held = 0;
             continue;
         }
         if (e.category != S40_EVENT_KEYBOARD) continue;
         k = s40_event_key(&e);
+        /* Finish a held digit before an intervening key, so a later key-up
+         * cannot emit a second, out-of-order character. */
+        if (s->digit_down >= 0 && e.type == S40_KEY_DOWN && (k < '0' || k > '9')) {
+            digit_hold(s, now);
+            if (!s->digit_held) commit_tap(s);
+            s->digit_down = -1; s->digit_held = 0;
+        }
         if (k == '*') {
             if (e.type == S40_KEY_DOWN && !s->star_down) {
                 commit_tap(s); s->star_down = 1; s->star_held = 0; s->star_at = now;
@@ -142,6 +159,13 @@ static uint64_t input_poll(void *v) {
                 star_hold(s, now);
                 if (!s->star_held) emit(s, '*');
                 s->star_down = s->star_held = 0;
+            }
+            continue;
+        }
+        if (k >= '0' && k <= '9' && e.type == S40_KEY_UP) {
+            if (s->digit_down == k - '0') {
+                digit_hold(s, now);
+                s->digit_down = -1; s->digit_held = 0;
             }
             continue;
         }
@@ -165,10 +189,16 @@ static uint64_t input_poll(void *v) {
         if (k >= '0' && k <= '9') {
             int n = k - '0';
             if (e.type != S40_KEY_DOWN) continue;
+            if (s->digit_down >= 0) {
+                if (s->digit_down == n) continue; /* duplicate down */
+                digit_hold(s, now);
+                s->digit_down = -1;
+            }
             if (s->tap_key == n && (uint32_t)(now - s->tap_at) < 750)
                 s->tap_index = (s->tap_index + 1) % (int)strlen(taps[n]);
             else { commit_tap(s); s->tap_key = n; s->tap_index = 0; }
             s->tap_at = now;
+            s->digit_down = n; s->digit_at = now; s->digit_held = 0;
         } else {
             commit_tap(s);
             k = keyboard_direction(s, k); /* arrows follow the displayed orientation */
@@ -181,7 +211,8 @@ static uint64_t input_poll(void *v) {
             else if (k >= 32 && k < 127) emit(s, k);
         }
     }
-    if (s->tap_key >= 0 && (uint32_t)(now - s->tap_at) >= 750) commit_tap(s);
+    digit_hold(s, now);
+    if (s->digit_down < 0 && s->tap_key >= 0 && (uint32_t)(now - s->tap_at) >= 750) commit_tap(s);
     star_hold(s, now);
     return 0;
 }
@@ -221,12 +252,28 @@ static void present(void *v) {
         for (r=0;r<5;r++) for (c=0;c<key_counts[r];c++) {
             int k=keyboard[r][c]; char text[4]; const char *p=text;
             if (k==VK_CTRL) p="^"; else if (k==VK_ALT) p="@"; else if (k==VK_VIEW) p="V";
+            else if (k==VK_SHIFT) p="Sh";
             else if (k==VK_TAB) p="T";
             else if (k>=VK_F1 && k<=VK_F1+9) { text[0]='F'; text[1]=(char)('1'+k-VK_F1); text[2]=0; if (k==VK_F1+9) text[1]='0'; }
             else if (k==13) p="E"; else if (k==8) p="B"; else if (k==27) p="X";
             else if (k==' ') p="S"; else { text[0]=(char)k; text[1]=0; }
             label(s,c*16,guest_h+r*8,p,(r==s->row && c==s->col)?0xffe0:
-                  ((k==VK_CTRL && s->ctrl) || (k==VK_ALT && s->alt))?0x07e0:0xffff);
+                  ((k==VK_CTRL && s->ctrl) || (k==VK_ALT && s->alt) ||
+                   (k==VK_SHIFT && s->shift))?0x07e0:0xffff);
+        }
+        {
+            int k = keyboard[s->row][s->col];
+            const char *hint = k == 13 ? "Enter" : k == 8 ? "Bksp" : k == 27 ? "Esc" :
+                               k == ' ' ? "Space" : k == VK_CTRL ? "Ctrl" :
+                               k == VK_ALT ? "Alt" : k == VK_VIEW ? "View" :
+                               k == VK_TAB ? "Tab" : k == VK_SHIFT ? "Shift" :
+                               k == VK_F1 + 9 ? "F10" :
+                               (k >= VK_F1 && k < VK_F1 + 9) ? "F1-F9" : "Type";
+            label(s,200,guest_h,hint,0x7bef);
+            label(s,200,guest_h+8,"Hold",0x7bef);
+            label(s,200,guest_h+16,"0-9",0x7bef);
+            label(s,200,guest_h+24,"=num",0x7bef);
+            label(s,200,guest_h+32,"1=_",0x7bef);
         }
     } else {
         char status[40];
@@ -236,6 +283,7 @@ static void present(void *v) {
         label(s,0,guest_h+8,"#=Back  Select=Enter",0x7bef);
         label(s,0,guest_h+16,"Hold *=View  Tap *=*",0xffff);
         label(s,0,guest_h+24,s->disk>=0?"A.IMG open":"A.IMG unavailable",0x7bef);
+        label(s,0,guest_h+32,"Hold 0-9=num  1 has _",0x7bef);
     }
     s->bar = NULL;
     for (y=0;y<40;y++) for (x=0;x<w;x++) panel_pixel(s,x,guest_h+y,bar[y*w+x]);
@@ -331,7 +379,7 @@ s40_rosetta *s40_rosetta_create(const char *root) {
     if (!root || (n=strlen(root))<3 || n>=96 || root[1]!=':' || root[n-1]!='\\') return NULL;
     s=calloc(1,sizeof *s); if(!s) return NULL;
     s->disk=-1; s->frame_dirty=1;
-    memcpy(s->root,root,n+1); s->tap_key=-1; s->landscape=1;
+    memcpy(s->root,root,n+1); s->tap_key=-1; s->digit_down=-1; s->landscape=1;
     for(i=0;i<S40_FILES;i++) s->files[i]=-1;
     s->pixels=calloc(320*280,sizeof *s->pixels);
     s->panel=s40_video_open(240,320);

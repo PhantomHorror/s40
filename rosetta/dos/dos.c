@@ -108,6 +108,7 @@ struct dos {
     int line_active;        /* 1 = AH=0Ah, 2 = handle read */
     uint16_t line_seg, line_off, line_want;
     uint8_t line_pos, line_buf[256];
+    uint8_t con_extended_pending, con_extended_scan;
 
     int bpb_ok;
     uint16_t bytes_sec, reserved, root_ents, totsec, spc;
@@ -125,8 +126,13 @@ struct dos {
 /* --------------------------------------------------------- utilities --- */
 
 static void ret_flags(x86 *c, uint16_t f) {
+    uint16_t offset = (uint16_t)(c->r[R_SP] + 4);
+    uint16_t saved = x86_read16_seg(c, S_SS, offset);
+    /* The INT instruction cleared live IF/TF on entry; preserve the caller's
+     * saved values while reporting the service's CF/ZF and other results. */
+    f = (uint16_t)((f & ~(F_IF | F_TF)) | (saved & (F_IF | F_TF)));
     c->flags = f;
-    x86_write16_seg(c, S_SS, (uint16_t)(c->r[R_SP] + 4), f);
+    x86_write16_seg(c, S_SS, offset, f);
 }
 static void set_ok(x86 *c)   { ret_flags(c, (uint16_t)(c->flags & ~F_CF)); }
 static void set_err(dos *d, x86 *c, uint16_t code) {
@@ -1287,9 +1293,23 @@ static int find_more(dos *d, uint8_t attr, int fcb_style) {
 
 /* ---------------------------------------------------------- console ---- */
 
-static int con_has(dos *d) { return bios_key_ready(d->b); }
+static int con_has(dos *d) { return d->con_extended_pending || bios_key_ready(d->b); }
 
-static int con_pop(dos *d, uint16_t *key) { return bios_key_poll(d->b, key); }
+/* DOS character input returns an extended BIOS key as two bytes: zero then
+ * the scan code. Keep the second byte even after the BDA key was popped. */
+static int con_pop(dos *d, uint16_t *key) {
+    if (d->con_extended_pending) {
+        *key = d->con_extended_scan;
+        d->con_extended_pending = 0;
+        return 0;
+    }
+    if (bios_key_poll(d->b, key) != 0) return -1;
+    if ((*key & 0xff) == 0 && (*key >> 8) != 0) {
+        d->con_extended_scan = (uint8_t)(*key >> 8);
+        d->con_extended_pending = 1;
+    }
+    return 0;
+}
 
 static void con_echo(dos *d, uint8_t ch) {
     if (ch == '\r') { bios_putc(d->b, '\r'); bios_putc(d->b, '\n'); }
@@ -1353,7 +1373,7 @@ static int handle_read(dos *d, x86 *c, int jfn, uint16_t dst_seg,
             if (!con_has(d)) return block_here(c);
             if (con_pop(d, &key) != 0) continue;
             ch = (uint8_t)key;
-            if (ch == 0) continue;                 /* extended key */
+            if (ch == 0) { d->con_extended_pending = 0; continue; } /* extended key */
             if (ch == '\r') {
                 pw(c, d->line_seg, d->line_off, d->line_buf, d->line_pos);
                 c->r[R_AX] = d->line_pos;
@@ -2188,7 +2208,7 @@ redo:
             if (!con_has(d)) return block_here(c);
             if (con_pop(d, &key) != 0) continue;
             ch = (uint8_t)key;
-            if (ch == 0) continue;
+            if (ch == 0) { d->con_extended_pending = 0; continue; }
             if (ch == '\r') {
                 pw(c, d->line_seg, (uint16_t)(d->line_off + 1), &d->line_pos, 1);
                 pw(c, d->line_seg, (uint16_t)(d->line_off + 2), d->line_buf,
@@ -3719,6 +3739,7 @@ void dos_reset(dos *d) {
     d->dta_off = 0x80;
     d->find.active = 0;
     d->line_active = 0;
+    d->con_extended_pending = d->con_extended_scan = 0;
     d->verify = 0;
     d->ext_ax = 0;
     d->ext_class = d->ext_action = d->ext_loc = 0;

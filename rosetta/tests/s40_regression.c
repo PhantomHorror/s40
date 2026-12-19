@@ -11,7 +11,7 @@
 #include <string.h>
 
 static uint16_t panel[240*320];
-static s40_event events[128];
+static s40_event events[256];
 static unsigned in_head, in_tail;
 static uint32_t now, result[FW_API_DESCRIPTOR + API_CACHE_SYNC + 1];
 uint32_t *s40_result = result;
@@ -51,10 +51,13 @@ int fw_filesys_lseek(int fd,int off,int whence) {
 int fw_filesys_unlink(const uint16_t *p) { (void)p;return 0; }
 int fw_filesys_mkdir(const uint16_t *p,unsigned mode) { (void)p;(void)mode;return 0; }
 static void event_type(int key, int type) {
-    assert(in_tail<128); events[in_tail].category=S40_EVENT_KEYBOARD;
+    assert(in_tail<256); events[in_tail].category=S40_EVENT_KEYBOARD;
     events[in_tail].type=type; events[in_tail++].value=key;
 }
-static void event(int key) { event_type(key, S40_KEY_DOWN); }
+static void event(int key) {
+    event_type(key, S40_KEY_DOWN);
+    if (key >= '0' && key <= '9') event_type(key, S40_KEY_UP);
+}
 int main(void) {
     s40_rosetta *s=s40_rosetta_create("E:\\ROSETTA\\");
     rosetta_hal *h; uint16_t k,*p; int w,height,fd,i; machine *m;
@@ -70,12 +73,12 @@ int main(void) {
     h->video_present(h->ctx); assert(presented==4); /* status/keyboard changed */
     h->video_present(h->ctx); assert(presented==4);
     /* Physical left reaches the bottom row; physical up wraps to its V. */
-    event(S40_KEYCODE_LEFT); event(S40_KEYCODE_LEFT); event(S40_KEYCODE_UP);
+    event(S40_KEYCODE_LEFT); event(S40_KEYCODE_LEFT); event(S40_KEYCODE_UP); event(S40_KEYCODE_UP);
     event(S40_KEYCODE_SELECT); h->input_poll(h->ctx);
     assert(h->fit_text == ROSETTA_TEXT_FIT && !h->key_read(h->ctx,&k));
     event(S40_KEYCODE_SELECT); h->input_poll(h->ctx);
     assert(h->fit_text == ROSETTA_TEXT_WRAP);
-    event(S40_KEYCODE_DOWN); event(S40_KEYCODE_LEFT); event(S40_KEYCODE_LEFT); event(S40_KEYCODE_SOFT_LEFT);
+    event(S40_KEYCODE_DOWN); event(S40_KEYCODE_DOWN); event(S40_KEYCODE_LEFT); event(S40_KEYCODE_LEFT); event(S40_KEYCODE_SOFT_LEFT);
     h->input_poll(h->ctx);
     event(S40_KEYCODE_SOFT_RIGHT); h->input_poll(h->ctx);
     p=h->video_lock(h->ctx,&w,&height); assert(w==240 && height==280);
@@ -95,6 +98,21 @@ int main(void) {
     event_type('*', S40_KEY_DOWN); h->input_poll(h->ctx);
     now+=800; h->input_poll(h->ctx); assert(h->fit_text == ROSETTA_TEXT_WRAP);
     event_type('*', S40_KEY_UP); h->input_poll(h->ctx); assert(!h->key_read(h->ctx,&k));
+    /* Eight short taps on 1 cycle to underscore. */
+    for(i=0;i<8;i++) event('1');
+    h->input_poll(h->ctx); now+=800; h->input_poll(h->ctx);
+    assert(h->key_read(h->ctx,&k) && k==0x0c5f && !h->key_read(h->ctx,&k));
+    /* Holding a physical digit commits that digit exactly once, even across
+     * a repeat and release. A short press still gives the multi-tap letter. */
+    event_type('2',S40_KEY_DOWN); h->input_poll(h->ctx); now+=800;
+    event_type('2',S40_KEY_REPEAT); h->input_poll(h->ctx);
+    assert(h->key_read(h->ctx,&k) && k==0x0332 && !h->key_read(h->ctx,&k));
+    event_type('2',S40_KEY_UP); h->input_poll(h->ctx); assert(!h->key_read(h->ctx,&k));
+    /* An intervening key commits the short tap in order, no late digit. */
+    event_type('2',S40_KEY_DOWN); event('#'); event_type('2',S40_KEY_UP);
+    h->input_poll(h->ctx);
+    assert(h->key_read(h->ctx,&k) && k==0x1e61);
+    assert(h->key_read(h->ctx,&k) && k==0x0e08 && !h->key_read(h->ctx,&k));
     event('2'); h->input_poll(h->ctx); assert(!h->key_read(h->ctx,&k));
     now+=800; h->input_poll(h->ctx); assert(h->key_read(h->ctx,&k) && k==0x1e61);
     event(S40_KEYCODE_SOFT_LEFT); event(S40_KEYCODE_SELECT); h->input_poll(h->ctx);
@@ -119,6 +137,16 @@ int main(void) {
     assert(h->fit_text == ROSETTA_TEXT_FIT && !h->key_read(h->ctx,&k));
     event(S40_KEYCODE_SELECT); h->input_poll(h->ctx);
     assert(h->fit_text == ROSETTA_TEXT_WRAP && !h->key_read(h->ctx,&k));
+    /* Shift is one-shot, so the virtual y can answer uppercase-Y prompts. */
+    event(S40_KEYCODE_RIGHT); event(S40_KEYCODE_SELECT); /* Shift */
+    event(S40_KEYCODE_DOWN); event(S40_KEYCODE_DOWN); /* row 1, col 1 */
+    for(i=0;i<4;i++) event(S40_KEYCODE_RIGHT); /* y */
+    event(S40_KEYCODE_SELECT); h->input_poll(h->ctx);
+    assert(h->key_read(h->ctx,&k) && k==0x1559);
+    event(S40_KEYCODE_SELECT); h->input_poll(h->ctx);
+    assert(h->key_read(h->ctx,&k) && k==0x1579);
+    for(i=0;i<3;i++) event(S40_KEYCODE_DOWN);
+    for(i=0;i<5;i++) event(S40_KEYCODE_RIGHT); /* V */
     /* Fifth row contains literal underscore, Tab and F1. */
     event(S40_KEYCODE_DOWN); event(S40_KEYCODE_RIGHT); event(S40_KEYCODE_SELECT);
     event(S40_KEYCODE_RIGHT); event(S40_KEYCODE_SELECT);
@@ -136,6 +164,49 @@ int main(void) {
     assert(h->fs_open(h->ctx,"../escape",0)<0);
     assert(h->fs_find_first(h->ctx,"*.*",NULL)<0);
     m=machine_create(h); assert(m);
+    /* End-to-end guest INT 16h read of a D-pad arrow, not merely HAL dequeue.
+     * This does not model applications that hook the physical keyboard IRQ. */
+    {
+        x86 *cpu = machine_cpu(m);
+        static const uint8_t prog[] = {0xb4,0x00,0xcd,0x16,0xf4};
+        cpu->seg[S_CS]=0x1000; cpu->seg[S_SS]=0x2000;
+        cpu->ip=0x100; cpu->r[R_SP]=0xfffe; cpu->flags=0x202;
+        for (i=0;i<(int)sizeof prog;i++) x86_write8(cpu,0x10100+i,prog[i]);
+        event(S40_KEYCODE_DOWN); bios_poll(machine_bios(m));
+        assert(x86_run(cpu)==X86_STOP_HLT && cpu->r[R_AX]==0x5000);
+        machine_reset(m);
+        /* INT 16h status updates ZF but must not clear caller's IF or CF. */
+        { static const uint8_t check[] = {0xb4,0x01,0xcd,0x16,0xf4};
+          cpu->seg[S_CS]=0x1000; cpu->seg[S_SS]=0x2000;
+          cpu->ip=0x100; cpu->r[R_SP]=0xfffe; cpu->flags=0x203;
+          for (i=0;i<(int)sizeof check;i++) x86_write8(cpu,0x10100+i,check[i]);
+          assert(x86_run(cpu)==X86_STOP_HLT);
+          assert((cpu->flags & (F_IF|F_CF|F_ZF)) == (F_IF|F_CF|F_ZF));
+        }
+        machine_reset(m);
+        /* DOS AH=08h must return extended arrows as 00h then scan code. */
+        { static const uint8_t dos_read[] = {0xb4,0x08,0xcd,0x21,0x88,0xc3,
+                                             0xb4,0x08,0xcd,0x21,0xf4};
+          cpu->seg[S_CS]=0x1000; cpu->seg[S_SS]=0x2000;
+          cpu->ip=0x100; cpu->r[R_SP]=0xfffe; cpu->flags=0x202; cpu->budget=100;
+          for (i=0;i<(int)sizeof dos_read;i++) x86_write8(cpu,0x10100+i,dos_read[i]);
+          event(S40_KEYCODE_DOWN); bios_poll(machine_bios(m));
+          assert(x86_run(cpu)==X86_STOP_HLT && (cpu->r[R_BX]&0xff)==0 && (cpu->r[R_AX]&0xff)==0x50);
+        }
+        machine_reset(m);
+        /* DOS non-blocking AH=06h also returns both bytes and then sets ZF. */
+        { static const uint8_t dos_poll[] = {0xb2,0xff,0xb4,0x06,0xcd,0x21,0x88,0xc3,
+                                             0xb4,0x06,0xcd,0x21,0x88,0xc7,
+                                             0xb4,0x06,0xcd,0x21,0xf4};
+          cpu->seg[S_CS]=0x1000; cpu->seg[S_SS]=0x2000;
+          cpu->ip=0x100; cpu->r[R_SP]=0xfffe; cpu->flags=0x202; cpu->budget=100;
+          for (i=0;i<(int)sizeof dos_poll;i++) x86_write8(cpu,0x10100+i,dos_poll[i]);
+          event(S40_KEYCODE_DOWN); bios_poll(machine_bios(m));
+          assert(x86_run(cpu)==X86_STOP_HLT && cpu->r[R_BX]==0x5000);
+          assert((cpu->flags & (F_IF|F_ZF)) == (F_IF|F_ZF));
+        }
+        machine_reset(m);
+    }
     /* Landscape guest mode 13h remains 320x200 plus its separate bar. */
     event(S40_KEYCODE_SOFT_RIGHT); h->input_poll(h->ctx);
     machine_cpu(m)->r[R_AX]=0x0013; bios_int(machine_bios(m),machine_cpu(m),0xe0);

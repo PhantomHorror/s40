@@ -28,20 +28,23 @@ JAR. `rosetta/tests/build_cmdcom.sh` builds the latter from repository sources.
   Text includes CP437 box-drawing glyphs, though a few extended mathematical
   glyphs still fall back to `?` and setup program compatibility is unverified.
 * Without the keyboard, D-pad supplies PC arrows, center supplies Enter, `#`
-  supplies Backspace and digits use multi-tap (commit after 750 ms). Tap `*`
-  for a literal asterisk; hold `*` for 750 ms to switch wrapped/compressed text,
-  even when the on-screen keyboard is closed. In the keyboard, use D-pad and
-  center; in landscape, directions follow the rotated screen (turn the phone
-  counterclockwise). Digits and `#` also work while the keyboard is visible.
-  S is Space, E Enter, B Backspace, X Escape, V switches text views, ^ Ctrl
-  and @ Alt. The fifth row has T (Tab), F1 through F9, F0 (F10), and a literal
-  underscore `_`. Close the keyboard to send D-pad arrows to DOS; in landscape
-  those arrows also follow the rotated screen. The BIOS queue supports arrows,
-  but programs using direct keyboard hardware rather than BIOS are not yet
-  supported. Long-press and directional mappings need handset validation.
-  Ctrl/Alt are one-shot and change the emitted BIOS key word;
-  they do **not** yet emulate physical modifier make/break or BIOS shift-state
-  flags, so programs that inspect modifier state may not work.
+  supplies Backspace and digits use multi-tap (commit after 750 ms). The `1`
+  cycle is `1 . , : - / \ _`; tap it eight times for `_`. Hold a digit for
+  750 ms to enter that digit directly. Tap `*` for a literal asterisk; hold
+  `*` for 750 ms to switch wrapped/compressed text, even when the on-screen
+  keyboard is closed. In the keyboard, use D-pad and center; in landscape,
+  directions follow the rotated screen (turn the phone counterclockwise).
+  Digits and `#` also work while the keyboard is visible. The short hint at
+  the right describes the selected key. S is Space, E Enter, B Backspace,
+  X Escape, V switches text views, ^ Ctrl, @ Alt and Sh is one-shot Shift.
+  Select Sh then `y` to send uppercase `Y`. The fifth row has T (Tab), F1
+  through F9, F0 (F10), and a literal underscore `_`. Close the keyboard to
+  send D-pad arrows to DOS; in landscape those arrows follow the rotated
+  screen. BIOS and DOS character input support extended arrows, but programs
+  using direct keyboard hardware rather than BIOS are not yet supported.
+  Long-press and directional mappings need handset validation. Ctrl/Alt/Shift
+  are one-shot BIOS key translations; they do **not** emulate physical modifier
+  make/break or BIOS shift-state flags, so some programs may not work.
 * The status bar reports whether optional `A.IMG` opened for read/write; this
   does not validate its FAT12 contents. A: uses a FAT12 floppy image, while C:
   remains loose host files. Startup still loads C: COMMAND.COM; it does not
@@ -51,6 +54,9 @@ JAR. `rosetta/tests/build_cmdcom.sh` builds the latter from repository sources.
   and it does not maintain the second FAT copy. Host tests cover only a small
   round-trip and do not prove safe persistence or phone firmware I/O. Use only
   disposable, backed-up images. Raw INT 13h access bypasses DOS BPB checks.
+  The adapter closes raw firmware handles on normal exit and runtime-managed
+  focus/error exits; a power loss or external process kill cannot be guaranteed
+  to run cleanup. These paths have not been validated on the handset.
 * The current SDK firmware bindings have no directory enumeration or rmdir.
   These operations deliberately fail; C: `DIR` and `CD` therefore do not work.
   Rename and atomic create-new are also unavailable: the published binding has

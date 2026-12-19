@@ -45,6 +45,31 @@ int main(void) {
     CHECK(bios_key_poll(b, &key) == 0 && key == 0x0a39);
     host_set_keys(h, 0, 0); bios_poll(b);
 
+    /* The common INT 10h clear-window call (AL=0) clears the entire
+     * rectangle with BH's attribute, not just one scrolled row. */
+    for (int rr = 0; rr < 4; rr++) for (int cc = 0; cc < 5; cc++)
+        x86_write16(c, 0xb8000 + (rr * 80 + cc) * 2, (uint16_t)(0x0700 | ('A' + rr)));
+    c->r[R_AX] = 0x0600; c->r[R_BX] = 0x1e00;
+    c->r[R_CX] = 0x0101; c->r[R_DX] = 0x0303; bios_int(b,c,0xe0);
+    for (int rr = 1; rr <= 3; rr++) for (int cc = 1; cc <= 3; cc++)
+        CHECK(x86_read16(c, 0xb8000 + (rr * 80 + cc) * 2) == 0x1e20);
+    CHECK(x86_read16(c, 0xb8000 + 80 * 2) == 0x0742);
+    for (int rr = 0; rr < 4; rr++)
+        x86_write16(c, 0xb8000 + rr * 80 * 2, (uint16_t)(0x0700 | ('A' + rr)));
+    c->r[R_AX] = 0x0602; c->r[R_BX] = 0x2f00;
+    c->r[R_CX] = 0; c->r[R_DX] = 0x0300; bios_int(b,c,0xe0);
+    CHECK(x86_read16(c,0xb8000)==0x0743 && x86_read16(c,0xb8000+80*2)==0x0744);
+    CHECK(x86_read16(c,0xb8000+160*2)==0x2f20 && x86_read16(c,0xb8000+240*2)==0x2f20);
+    c->r[R_AX] = 0x0700; c->r[R_BX] = 0x1700;
+    c->r[R_CX] = 0; c->r[R_DX] = 0x0300; bios_int(b,c,0xe0);
+    for (int rr = 0; rr < 4; rr++) CHECK(x86_read16(c,0xb8000+rr*80*2)==0x1720);
+    /* Cursor functions use the requested BH page, and report DX. */
+    c->r[R_AX]=0x0200; c->r[R_BX]=0x0100; c->r[R_DX]=0x0712; bios_int(b,c,0xe0);
+    c->r[R_AX]=0x0100; c->r[R_CX]=0x0406; bios_int(b,c,0xe0);
+    c->r[R_AX]=0x0300; c->r[R_BX]=0x0100; c->r[R_DX]=0; bios_int(b,c,0xe0);
+    CHECK(c->r[R_DX]==0x0712 && c->r[R_CX]==0x0406 && x86_read16(c,0x450)==0);
+    c->r[R_AX]=0x0003; bios_int(b,c,0xe0);
+
     c->r[R_AX] = 0x0958; c->r[R_BX] = 0x001e; c->r[R_CX] = 3;
     bios_int(b, c, 0xe0);
     for (i = 0; i < 3; i++) CHECK(x86_read16(c, 0xb8000 + i * 2) == 0x1e58);
