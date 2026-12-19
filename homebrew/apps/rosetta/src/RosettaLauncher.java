@@ -7,7 +7,7 @@ public final class RosettaLauncher extends HomebrewMIDlet {
             "Hold *: text view; tap *: asterisk",
             "Close keyboard for arrows; Sh then y for Y",
             "Hold 0-9 for digit; tap 1 for punctuation and _",
-            "Optional A.IMG in the same folder", "C: directory search is not available",
+            "Optional A.IMG in the same folder", "C: DIR unsupported; limited program lookup",
             "Use EXIT to return"};
     }
 }

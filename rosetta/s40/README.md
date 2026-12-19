@@ -68,7 +68,13 @@ JAR. `rosetta/tests/build_cmdcom.sh` builds the latter from repository sources.
   focus/error exits; a power loss or external process kill cannot be guaranteed
   to run cleanup. These paths have not been validated on the handset.
 * The current SDK firmware bindings have no directory enumeration or rmdir.
-  These operations deliberately fail; C: `DIR` and `CD` therefore do not work.
+  C: `DIR` with arbitrary wildcards and `CD` therefore do not work. To let
+  COMMAND.COM find external programs without an enumeration API, a limited
+  fallback probes an exact 8.3 filename, or probes only `.COM`, `.EXE` and
+  `.BAT` for a fixed `NAME.???` query. It cannot enumerate directories or all
+  files matching a wildcard. For these synthetic results the archive attribute
+  and zero date/time are placeholders, not actual filesystem metadata. The
+  fallback has been tested with a modeled no-enumeration HAL, not the phone.
   Rename and atomic create-new are also unavailable: the published binding has
   no atomic exclusive-open flag and the SDK's rename is a non-atomic copy.
   Existing files can be opened, read, written and removed; create/truncate is
@@ -104,7 +110,9 @@ the landscape transform is fixed counterclockwise.
 `rosetta/tests/build/KEYCHECK.COM` using GNU binutils. It refuses to overwrite
 an existing output; the host test suite also builds this file. Copy it to
 `E:\ROSETTA\KEYCHECK.COM`, start it from the DOS prompt with `KEYCHECK`,
-and choose B for BIOS or D for DOS. Then **close the on-screen keyboard** and
+and choose B for BIOS or D for DOS. This requires a Rosetta JAR containing the
+limited filename-search fallback above; older JARs report "Bad command or file
+name" even when the file is present. Then **close the on-screen keyboard** and
 press each D-pad direction. In portrait, BIOS words should be 4800 (up), 5000
 (down), 4B00 (left), and 4D00 (right); landscape rotates these directions.
 DOS mode prints 0000 followed by the relevant scan byte, e.g. 0050 for down.

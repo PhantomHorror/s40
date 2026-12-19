@@ -96,7 +96,7 @@ struct dos {
     uint16_t dta_seg, dta_off;
     struct {
         int active;
-        int kind;           /* 1=FAT 2=host */
+        int kind;           /* 1=FAT 2=host enumeration 3=bounded probes */
         uint16_t dir_cluster;
         uint16_t index;
         uint8_t drive;      /* internal index */
@@ -1124,9 +1124,60 @@ static void name_str_to_11(const char *s, uint8_t out[11]) {
     }
 }
 
+/* Without directory enumeration, a narrow find-first fallback can probe a
+ * literal file name or NAME.??? against only COM, EXE and BAT. This permits
+ * COMMAND.COM's external-command lookup, but is not a directory listing or
+ * a complete wildcard search. Names, archive bit and zero timestamps are
+ * synthesized; other metadata and directories are not discoverable here. */
+static int probe_search(dos *d, uint8_t attr, char *name, uint32_t *size,
+                        uint8_t *eattr, uint16_t *date, uint16_t *time) {
+    static const char *const extensions[] = {"COM", "EXE", "BAT"};
+    const char *pattern = d->find.hostpat;
+    const char *base = strrchr(pattern, '/');
+    const char *dot;
+    size_t stem, len;
+    int wildcard;
+    char path[sizeof d->find.hostpat];
+    if (!base) base = pattern; else base++;
+    dot = strchr(base, '.');
+    len = strlen(pattern);
+    if (!*base || !dot || dot == base || (size_t)(dot-base) > 8 ||
+        strchr(dot+1, '.') || ((attr & 0x08) && !(attr & 0x10)) || !d->h->fs_open ||
+        !d->h->fs_size || !d->h->fs_close) return -1;
+    wildcard = strcmp(dot, ".???") == 0;
+    if (!wildcard && (!dot[1] || strlen(dot+1) > 3)) return -1;
+    stem = (size_t)(dot - pattern);
+    if (memchr(pattern, '*', stem) || memchr(pattern, '?', stem) ||
+        (!wildcard && (strchr(dot, '*') || strchr(dot, '?')))) return -1;
+    if (len >= sizeof path || stem + 5 > sizeof path) return -1;
+    while (d->find.index < (wildcard ? 3u : 1u)) {
+        unsigned which = d->find.index++;
+        int handle, close_rc;
+        int64_t bytes;
+        if (wildcard) {
+            memcpy(path, pattern, stem);
+            path[stem] = '.';
+            memcpy(path + stem + 1, extensions[which], 4);
+        } else memcpy(path, pattern, len + 1);
+        handle = d->h->fs_open(d->h->ctx, path, 0);
+        if (handle < 0) continue;
+        bytes = d->h->fs_size(d->h->ctx, handle);
+        close_rc = d->h->fs_close(d->h->ctx, handle);
+        if (bytes < 0 || (uint64_t)bytes > UINT32_MAX || close_rc != 0) continue;
+        base = strrchr(path, '/');
+        base = base ? base + 1 : path;
+        snprintf(name, 13, "%.12s", base);
+        *size = (uint32_t)bytes; *eattr = 0x20; *date = *time = 0;
+        return 0;
+    }
+    return -1;
+}
+
 static int find_fetch(dos *d, uint8_t attr, char *name, uint32_t *size,
                       uint8_t *eattr, uint16_t *date, uint16_t *time) {
     if (!d->find.active) return -1;
+    if (d->find.kind == 3)
+        return probe_search(d, attr, name, size, eattr, date, time);
     if (d->find.kind == 2) {
         for (;;) {
         hal_dirent de;
@@ -1134,7 +1185,11 @@ static int find_fetch(dos *d, uint8_t attr, char *name, uint32_t *size,
                      ? d->h->fs_find_first(d->h->ctx, d->find.hostpat, &de)
                      : d->h->fs_find_next(d->h->ctx, &de);
         d->find.index++;
-        if (rc != 0) return -1;
+        if (rc != 0) {
+            if (d->find.index != 1) return -1;
+            d->find.kind = 3; d->find.index = 0;
+            return probe_search(d, attr, name, size, eattr, date, time);
+        }
         /* same attribute rules as the FAT branch, then pattern filter */
         if ((de.attr & 0x08) && !(attr & 0x08)) continue;
         if ((de.attr & 0x10) && !(attr & 0x10)) continue;

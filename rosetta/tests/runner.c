@@ -11,6 +11,7 @@
  *     --screen FILE   dump final screen as PGM
  *     --script STR    ASCII keystrokes; bytes 1..4 mean up/down/left/right
  *     --dump-text     print the B800 text screen
+ *     --no-find       model a HAL with no directory enumeration
  *     --max-ms N      run budget (default 10000)
  */
 #include <stdio.h>
@@ -23,6 +24,13 @@
 #include "../host/hal_host.h"
 
 /* Feed ASCII as BIOS keyboard events, honoring the BDA ring capacity. */
+static int no_find_first(void *ctx, const char *pattern, hal_dirent *entry) {
+    (void)ctx; (void)pattern; (void)entry; return -1;
+}
+static int no_find_next(void *ctx, hal_dirent *entry) {
+    (void)ctx; (void)entry; return -1;
+}
+
 static int script_key(x86 *c, unsigned char ch) {
     static const char letters[] = "qwertyuiopasdfghjklzxcvbnm";
     static const unsigned char scans[] = {0x10,0x11,0x12,0x13,0x14,0x15,0x16,0x17,0x18,0x19,0x1e,0x1f,0x20,0x21,0x22,0x23,0x24,0x25,0x26,0x2c,0x2d,0x2e,0x2f,0x30,0x31,0x32};
@@ -79,6 +87,7 @@ int main(int argc, char **argv) {
     const char *expect_text = NULL;
     const char *script = NULL;
     int dump_text = 0;
+    int no_find = 0;
     long max_ms = 10000;
     uint64_t keys = 0;
     int key_after = 0;
@@ -107,6 +116,7 @@ int main(int argc, char **argv) {
             script = argv[++i];
         else if (!strcmp(argv[i], "--dump-text"))
             dump_text = 1;
+        else if (!strcmp(argv[i], "--no-find")) no_find = 1;
         else if (!strcmp(argv[i], "--max-ms") && i + 1 < argc) {
             char *end;
             max_ms = strtol(argv[++i], &end, 10);
@@ -128,6 +138,10 @@ int main(int argc, char **argv) {
     hc = host_create(root, aimg, 320, 240);
     if (!hc) { fprintf(stderr, "host_create failed\n"); return 2; }
     host_set_keys(hc, keys, key_after);
+    if (no_find) {
+        host_hal(hc)->fs_find_first = no_find_first;
+        host_hal(hc)->fs_find_next = no_find_next;
+    }
 
     m = machine_create(host_hal(hc));
     if (!m) { fprintf(stderr, "machine_create failed\n"); return 2; }

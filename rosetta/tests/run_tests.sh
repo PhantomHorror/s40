@@ -45,7 +45,7 @@ $CC $CFLAGS -o build/mkfat12 mkfat12.c
 
 echo "== assemble .COM tests =="
 for t in exit0 exit42 int20 arith fileio readkey pspver execp fatrw \
-         conout finds freesp ivec nested sftsafe bcd dosfix overlay shellapi fatbad fatbig; do
+         conout finds freesp ivec nested sftsafe bcd dosfix overlay shellapi fatbad fatbig findprob; do
     as --32 -o build/$t.o asm/$t.s
     ld -m elf_i386 -Ttext=0x100 --oformat binary \
        -o build/$t.com build/$t.o
@@ -130,6 +130,12 @@ run readkey 97 --keys $((1 << RK_A_BIT)) --key-after 3
 # The diagnostic shows the BIOS word and DOS extended scan byte.
 run KEYCHECK.COM 0 --script "$(printf 'b\002\033')" --expect-text 'BIOS AX=5000'
 run KEYCHECK.COM 0 --script "$(printf 'd\002\033')" --expect-text 'DOS AL=0050'
+# Simulate the S40 backend, where directory enumeration is unavailable.
+printf C > build/TESTPROB.COM
+printf E > build/TESTPROB.EXE
+printf B > build/TESTPROB.BAT
+run findprob 0 --no-find
+rm -f build/TESTPROB.COM build/TESTPROB.EXE build/TESTPROB.BAT
 
 # MZ executable: header parse + relocation
 run mz43.exe 43
