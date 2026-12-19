@@ -43,6 +43,11 @@ _start:
     movw $wildcard, %dx
     int $0x21
     jnc fail
+    movw $0x4e00, %ax
+    xorw %cx, %cx
+    movw $wildname, %dx
+    int $0x21
+    jnc fail
     movw $0x4c00, %ax
     int $0x21
 fail:
@@ -51,3 +56,4 @@ fail:
 exact:      .asciz "C:build\\TESTPROB.COM"
 extensions: .asciz "C:build\\TESTPROB.???"
 wildcard:   .asciz "C:build\\*.COM"
+wildname:   .asciz "C:build\\TES?PROB.???"

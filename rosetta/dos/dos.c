@@ -1134,7 +1134,7 @@ static int probe_search(dos *d, uint8_t attr, char *name, uint32_t *size,
     static const char *const extensions[] = {"COM", "EXE", "BAT"};
     const char *pattern = d->find.hostpat;
     const char *base = strrchr(pattern, '/');
-    const char *dot;
+    const char *dot, *p;
     size_t stem, len;
     int wildcard;
     char path[sizeof d->find.hostpat];
@@ -1147,8 +1147,9 @@ static int probe_search(dos *d, uint8_t attr, char *name, uint32_t *size,
     wildcard = strcmp(dot, ".???") == 0;
     if (!wildcard && (!dot[1] || strlen(dot+1) > 3)) return -1;
     stem = (size_t)(dot - pattern);
-    if (memchr(pattern, '*', stem) || memchr(pattern, '?', stem) ||
-        (!wildcard && (strchr(dot, '*') || strchr(dot, '?')))) return -1;
+    for (p = pattern; p < dot; p++)
+        if (*p == '*' || *p == '?') return -1;
+    if (!wildcard && (strchr(dot, '*') || strchr(dot, '?'))) return -1;
     if (len >= sizeof path || stem + 5 > sizeof path) return -1;
     while (d->find.index < (wildcard ? 3u : 1u)) {
         unsigned which = d->find.index++;

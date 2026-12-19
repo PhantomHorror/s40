@@ -19,6 +19,14 @@ $CC $CFLAGS -o build/bios_regression bios_regression.c ../machine.c ../cpu/x86.c
 
 echo "== test S40 HAL against modeled SDK =="
 python3 ../../homebrew/tools/gen_imports.py build/s40-includes
+# Catch APIs missing from the SDK's freestanding libc headers, which differ
+# from the host headers used by the executable regression tests below.
+echo "== syntax-check app sources with SDK libc headers =="
+for source in ../s40/app.c ../s40/hal_s40.c ../machine.c ../cpu/x86.c ../bios/bios.c ../dos/dos.c; do
+    $CC -std=c11 -ffreestanding -fno-builtin -Werror=implicit-function-declaration \
+        -I../../homebrew/include/libc -I../../homebrew/include \
+        -I../../homebrew/src/native -Ibuild/s40-includes -fsyntax-only "$source"
+done
 $CC $CFLAGS -Werror -I../../homebrew/include -I../../homebrew/src/native \
     -Ibuild/s40-includes -o build/s40_regression \
     s40_regression.c ../s40/hal_s40.c ../../homebrew/src/native/libc/path.c \
