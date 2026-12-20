@@ -30,6 +30,14 @@ int s40_app_main(void) {
     }
     machine_set_instruction_slice(current_machine, 20000);
     rc = machine_run(current_machine, 0);
+    if (rc == X86_STOP_FAULT) {
+        x86 *cpu = machine_cpu(current_machine);
+        /* s40_error does not return; the registered callback frees resources. */
+        s40_error("DOS fault %04X:%04X %02X %02X %02X", (unsigned)cpu->fault_cs,
+                  (unsigned)cpu->fault_ip, (unsigned)cpu->fault_bytes[0],
+                  (unsigned)cpu->fault_bytes[1], (unsigned)cpu->fault_bytes[2]);
+        return 1;
+    }
     cleanup_rosetta();
     if (rc != X86_STOP_EXIT) { s40_error("DOS stopped: %d", rc); return 1; }
     return 0;

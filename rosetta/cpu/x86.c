@@ -7,7 +7,7 @@
  *    no hardware unaligned LDR/LDRH access);
  *  - flags follow the published x86 rules for the instructions implemented;
  *  - unimplemented opcodes stop the machine with X86_STOP_FAULT and the
- *    faulting IP recorded in c->ip — never silently skipped.
+ *    faulting instruction recorded separately — never silently skipped.
  */
 #include "x86.h"
 
@@ -1285,6 +1285,7 @@ static int exec_body(x86 *c, uint8_t op, int rep) {
 }
 
 int x86_step(x86 *c) {
+    uint16_t start_cs = c->seg[S_CS], start_ip = c->ip;
     if (c->halted) { c->stop_reason = X86_STOP_HLT; return X86_STOP_HLT; }
     c->seg_override = -1;
     int rep = 0;
@@ -1301,6 +1302,11 @@ int x86_step(x86 *c) {
         break;
     }
     if (exec_body(c, op, rep) != 0) {
+        unsigned i;
+        c->fault_cs = start_cs;
+        c->fault_ip = start_ip;
+        for (i = 0; i < 3; i++)
+            c->fault_bytes[i] = x86_read8(c, x86_phys(start_cs, (uint16_t)(start_ip + i)));
         c->stop_reason = X86_STOP_FAULT;
         return X86_STOP_FAULT;
     }

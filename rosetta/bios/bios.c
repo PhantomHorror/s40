@@ -483,7 +483,10 @@ static void int10(bios *b, x86 *c) {
         }
     case 0x11: return;                       /* fonts: 8x8 stays */
     case 0x1A:                               /* video combination */
-        if (al == 0x1A) { c->r[R_AX] = 0x1A00; c->r[R_BX] = 0x0808; }
+        if (al == 0x00) { /* get display combination: VGA color, no second adapter */
+            c->r[R_AX] = (uint16_t)((c->r[R_AX] & 0xff00) | 0x1a);
+            c->r[R_BX] = 0x0008;
+        }
         return;
     case 0x12: case 0x1B: case 0x1C: default:
         return;                              /* unimplemented fn: no-op */

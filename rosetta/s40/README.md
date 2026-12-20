@@ -51,15 +51,19 @@ JAR. `rosetta/tests/build_cmdcom.sh` builds the latter from repository sources.
   boot or fall back to the image. FAT16 and C.IMG are not implemented; the
   DOS filesystem rejects FAT16-sized BPBs. The FAT12 implementation is not
   safe for important data: its FAT cache can discard changes on sector eviction
-  and it does not maintain the second FAT copy. Host tests cover only a small
-  round-trip and do not prove safe persistence or phone firmware I/O. Use only
-  disposable, backed-up images. Raw INT 13h access bypasses DOS BPB checks.
+  and it does not maintain the second FAT copy. In a host test, merely starting
+  Prince of Persia v1.4 setup created backup entries with invalid FAT chains.
+  Do not use images for data you care about or run programs that write to them;
+  even setup may write immediately. Use disposable, backed-up images only.
+  Raw INT 13h access bypasses DOS BPB checks.
   A larger FAT12 geometry is possible without FAT16: on a PC,
   `python3 rosetta/tools/mkfat12.py A.IMG --mib 16` creates a **new** 16 MiB
   image (also accepts 4 or 8). It refuses to overwrite an existing file. This
-  geometry was tested for reading past 3 MiB in the host model and inspected
-  by an independent FAT parser, but neither the larger image nor writes have
-  been tested on the phone. Populate it offline with an appropriate FAT tool;
+  geometry was tested for reading past 3 MiB and for logical end-of-file in the
+  host model, and inspected by an independent FAT parser. A handset user
+  reported guest CPU faults when running programs from a 16 MiB image; their
+  cause is not yet established.
+  Populate it offline with an appropriate FAT tool;
   never edit the image on the PC while Rosetta has it open. **The FAT write
   defects above apply to the larger image too; do not rely on it for installs
   or anything you cannot discard.** Larger FAT12 images are not necessarily
@@ -79,8 +83,14 @@ JAR. `rosetta/tests/build_cmdcom.sh` builds the latter from repository sources.
   no atomic exclusive-open flag and the SDK's rename is a non-atomic copy.
   Existing files can be opened, read, written and removed; create/truncate is
   supported, but untested on hardware. DOS extended-open create-new will fail.
-* Audio is not wired up: the BIOS has no PC-speaker PCM producer. The HAL does
-  not claim that the device is making sound.
+* Audio is not wired up: the BIOS has no PC-speaker PCM producer and does not
+  emulate Sound Blaster/OPL hardware. Selecting a sound device in a DOS setup
+  does not provide that hardware or guarantee sound; a driver can hang while
+  probing it. Video support is also incomplete despite reporting a VGA display
+  combination for detection; only a subset of VGA behavior is implemented.
+* The CPU interpreter covers a subset of 8086/80186/80286 real mode. It does
+  not implement the 386 protected-mode environment required by DOS Doom; a
+  larger image cannot make Doom compatible.
 * The interpreter uses a 20,000-instruction event-pump slice on the phone.
   The SDK's cache-synchronization descriptor is wired for a future JIT, but
   there is no operational JIT, executable cache, or self-modifying-code tracking
@@ -122,7 +132,8 @@ fail even when this diagnostic passes. Both orientations are tested with
 modeled SDK events, not actual firmware or the specific installer.
 
 An optional host integration test runs an English Prince of Persia v1.4
-`SETUP.EXE` and checks menu navigation. Provide your own setup directory,
+`SETUP.EXE` and checks menu navigation and a 32-byte configuration save with
+modeled missing enumeration/rename. Provide your own setup directory,
 including its supporting files: `bash rosetta/tests/test_pop_setup.sh /path/to/game`.
 The script copies the directory into a temporary staging area and runs the
 copy; no game files are supplied here. Different releases or languages may

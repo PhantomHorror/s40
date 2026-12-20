@@ -45,6 +45,12 @@ int main(void) {
     CHECK(bios_key_poll(b, &key) == 0 && key == 0x0a39);
     host_set_keys(h, 0, 0); bios_poll(b);
 
+    /* INT 10h AX=1A00h reports its signature in AL, VGA color in BL. */
+    c->r[R_AX] = 0x1a00; c->r[R_BX] = 0xffff; bios_int(b,c,0xe0);
+    CHECK(c->r[R_AX] == 0x1a1a && c->r[R_BX] == 0x0008);
+    c->r[R_AX] = 0x1a01; c->r[R_BX] = 0x1234; bios_int(b,c,0xe0);
+    CHECK(c->r[R_AX] == 0x1a01 && c->r[R_BX] == 0x1234);
+
     /* The common INT 10h clear-window call (AL=0) clears the entire
      * rectangle with BH's attribute, not just one scrolled row. */
     for (int rr = 0; rr < 4; rr++) for (int cc = 0; cc < 5; cc++)

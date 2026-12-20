@@ -25,7 +25,16 @@ int main(void) {
     if (x86_read8(&c, 0x100000) != 0x56 || x86_read8(&c, 0) != 0x12 ||
         x86_read16(&c, 0xfffff) != 0x5678) return 5;
 
+    /* Fault address includes prefixes and wraps the 16-bit instruction IP. */
+    c.seg[S_CS] = 0x1000; c.ip = 0xffff;
+    x86_write8(&c, x86_phys(0x1000, 0xffff), 0x26);
+    x86_write8(&c, x86_phys(0x1000, 0x0000), 0x0f);
+    x86_write8(&c, x86_phys(0x1000, 0x0001), 0x42);
+    if (x86_step(&c) != X86_STOP_FAULT || c.fault_cs != 0x1000 ||
+        c.fault_ip != 0xffff || c.fault_bytes[0] != 0x26 ||
+        c.fault_bytes[1] != 0x0f || c.fault_bytes[2] != 0x42) return 7;
+
     free(c.mem);
-    puts("PASS A20 wrap and HMA bus");
+    puts("PASS A20 wrap, HMA bus, and fault diagnostics");
     return 0;
 }

@@ -25,6 +25,13 @@ with path.open('r+b') as f:
         word = fat[pos] | (fat[pos + 1] << 8)
         word = (word & 0x000f) | (value << 4) if cluster & 1 else (word & 0xf000) | value
         fat[pos:pos + 2] = struct.pack('<H', word)
+    # A tiny file occupies a whole cluster, with nonzero padding to make
+    # reads beyond its declared EOF observable to guest code.
+    small_cluster = nclusters + 2
+    pos = small_cluster * 3 // 2
+    word = fat[pos] | (fat[pos + 1] << 8)
+    word = (word & 0x000f) | (0xfff << 4) if small_cluster & 1 else (word & 0xf000) | 0xfff
+    fat[pos:pos + 2] = struct.pack('<H', word)
     for copy in range(fats):
         f.seek((reserved + copy * fatsz) * 512)
         f.write(fat)
@@ -35,5 +42,13 @@ with path.open('r+b') as f:
     struct.pack_into('<I', entry, 28, length)
     f.seek(root * 512)
     f.write(entry)
+    small = bytearray(32)
+    small[:11] = b'SMALL   DAT'
+    small[11] = 0x20
+    struct.pack_into('<H', small, 26, small_cluster)
+    struct.pack_into('<I', small, 28, 7)
+    f.write(small)
     f.seek(data * 512 + offset)
     f.write(b'BIG-FAT12-OK')
+    f.seek((data + (small_cluster - 2) * spc) * 512)
+    f.write(b'SHORT\r\n' + b'X' * (cluster_bytes - 7))

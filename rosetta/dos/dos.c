@@ -1374,6 +1374,12 @@ static void con_echo(dos *d, uint8_t ch) {
 
 /* -------------------------------------------------------- handles ------- */
 
+/* FAT cluster allocation may include padding beyond a file's logical EOF. */
+static uint32_t file_read_count(uint32_t pos, uint32_t size, uint32_t want) {
+    if (pos >= size) return 0;
+    return want < size - pos ? want : size - pos;
+}
+
 static int open_to_handle(dos *d, x86 *c, const openres *r, const char *path,
                           int mode) {
     int i = sft_alloc(d), slot, k;
@@ -1460,8 +1466,9 @@ static int handle_read(dos *d, x86 *c, int jfn, uint16_t dst_seg,
         return 0;
     }
     case SFT_FAT: {
+        uint32_t count = file_read_count(s->pos, s->size, want);
         int n = fat_read(d, s->cluster, s->pos,
-                         &c->mem[((uint32_t)dst_seg << 4) + dst_off], want);
+                         &c->mem[((uint32_t)dst_seg << 4) + dst_off], count);
         if (n < 0) { set_err(d, c, ERR_ACCESS); return -1; }
         s->pos += (uint32_t)n;
         sft_sync(d);
@@ -1620,7 +1627,8 @@ static int fcb_rw(dos *d, x86 *c, struct fcbopen *f, int write, uint32_t pos,
         *al_out = (w == recsize) ? 0 : 2;
         return w;
     } else {
-        int n = fat_read(d, f->cluster, pos, &c->mem[dst], recsize);
+        uint32_t count = file_read_count(pos, f->size, recsize);
+        int n = fat_read(d, f->cluster, pos, &c->mem[dst], count);
         if (n < 0) { *al_out = 2; return -1; }
         *al_out = (n == 0) ? 1 : (n == recsize ? 0 : 1);
         return n;
@@ -1672,7 +1680,8 @@ static int xf_read(dos *d, xfile *f, void *dst, uint32_t n) {
         return (int)r;
     }
     {
-        int r = fat_read(d, f->cluster, f->pos, (uint8_t *)dst, n);
+        uint32_t count = file_read_count(f->pos, f->size, n);
+        int r = fat_read(d, f->cluster, f->pos, (uint8_t *)dst, count);
         if (r < 0) return -1;
         f->pos += (uint32_t)r;
         return r;

@@ -196,6 +196,9 @@ int main(int argc, char **argv) {
         }
     }
 
+    if (rc == X86_STOP_FAULT)
+        printf("Guest fault %04X:%04X %02X %02X %02X\n", c->fault_cs, c->fault_ip,
+               c->fault_bytes[0], c->fault_bytes[1], c->fault_bytes[2]);
     {
         int text_ok = 1;
         if (expect_text && rc == X86_STOP_EXIT) {

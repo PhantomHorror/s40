@@ -64,7 +64,10 @@ struct x86 {
     int (*int_hook)(void *ctx, x86 *cpu, uint8_t vector);
     void *int_ctx;
 
-    /* Set when the current instruction executed HLT / hit the budget. */
+    /* On FAULT, the start of the instruction (including prefixes) and its
+     * first three bytes. IP itself may already have advanced during decode. */
+    uint16_t fault_cs, fault_ip;
+    uint8_t fault_bytes[3];
     int stop_reason;
 };
 
