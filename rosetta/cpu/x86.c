@@ -1311,6 +1311,16 @@ int x86_step(x86 *c) {
         return X86_STOP_FAULT;
     }
     c->insn++;
+    if (op == 0xf4 && c->halted) {
+        unsigned i;
+        /* Keep the instruction address rather than the already advanced IP. */
+        c->fault_cs = start_cs;
+        c->fault_ip = start_ip;
+        for (i = 0; i < 3; i++)
+            c->fault_bytes[i] = x86_read8(c, x86_phys(start_cs, (uint16_t)(start_ip + i)));
+        c->stop_reason = X86_STOP_HLT;
+        return X86_STOP_HLT;
+    }
     if (c->budget && c->insn >= c->budget) {
         c->stop_reason = X86_STOP_BUDGET;
         return X86_STOP_BUDGET;

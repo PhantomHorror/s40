@@ -28,18 +28,19 @@ machine *machine_create(rosetta_hal *h) { assert(h==(rosetta_hal *)&fake_hal); r
 void machine_destroy(machine *m) { assert(m==(machine *)&fake_machine); machines_freed++; }
 int machine_load(machine *m,const char *path,const char *tail) { (void)m;(void)path;(void)tail; return halt_kind==2 ? -1 : 0; }
 void machine_set_instruction_slice(machine *m,uint32_t n) { (void)m;assert(n==20000); }
-int machine_run(machine *m,uint64_t n) { (void)m;(void)n; if(halt_kind==1) s40_finish(0); return halt_kind==5 ? X86_STOP_FAULT : X86_STOP_EXIT; }
+int machine_run(machine *m,uint64_t n) { (void)m;(void)n; if(halt_kind==1) s40_finish(0); return halt_kind==5 ? X86_STOP_FAULT : (halt_kind==6 ? X86_STOP_HLT : X86_STOP_EXIT); }
 x86 *machine_cpu(machine *m) { assert(m==(machine *)&fake_machine); return &fake_cpu; }
 int main(void) {
     fake_cpu.fault_cs=0x1234; fake_cpu.fault_ip=0xabcd;
     fake_cpu.fault_bytes[0]=0x66; fake_cpu.fault_bytes[1]=0x0f; fake_cpu.fault_bytes[2]=0x01;
-    for (halt_kind=0; halt_kind<6; halt_kind++) {
+    for (halt_kind=0; halt_kind<7; halt_kind++) {
         contexts_freed=machines_freed=0; exit_callback=NULL; error_text[0]=0;
         if (!setjmp(env)) assert(s40_app_main()==0);
         assert(exit_callback); exit_callback(); exit_callback(); /* idempotent */
         assert(contexts_freed==(halt_kind==4 ? 0 : 1));
         assert(machines_freed==((halt_kind==3 || halt_kind==4) ? 0 : 1));
         if (halt_kind==5) assert(strcmp(error_text,"DOS fault 1234:ABCD 66 0F 01")==0);
+        if (halt_kind==6) assert(strcmp(error_text,"DOS HLT 1234:ABCD 66 0F 01")==0);
     }
     puts("PASS S40 app cleanup after normal and non-local exit");
     return 0;

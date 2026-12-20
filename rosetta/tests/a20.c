@@ -34,7 +34,19 @@ int main(void) {
         c.fault_ip != 0xffff || c.fault_bytes[0] != 0x26 ||
         c.fault_bytes[1] != 0x0f || c.fault_bytes[2] != 0x42) return 7;
 
+    /* A halt on the budget boundary must report HLT, with the original
+     * prefixed instruction address and bytes (not the next IP). */
+    c.seg[S_CS] = 0x1000; c.ip = 0xffff;
+    x86_write8(&c, x86_phys(0x1000, 0xffff), 0x26);
+    x86_write8(&c, x86_phys(0x1000, 0x0000), 0xf4);
+    x86_write8(&c, x86_phys(0x1000, 0x0001), 0x42);
+    c.budget = c.insn + 1;
+    if (x86_step(&c) != X86_STOP_HLT || c.fault_cs != 0x1000 ||
+        c.fault_ip != 0xffff || c.fault_bytes[0] != 0x26 ||
+        c.fault_bytes[1] != 0xf4 || c.fault_bytes[2] != 0x42 ||
+        c.ip != 1 || x86_step(&c) != X86_STOP_HLT) return 8;
+
     free(c.mem);
-    puts("PASS A20 wrap, HMA bus, and fault diagnostics");
+    puts("PASS A20 wrap, HMA bus, and fault/HLT diagnostics");
     return 0;
 }
