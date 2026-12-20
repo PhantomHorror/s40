@@ -310,22 +310,25 @@ static int arena_free(dos *d, uint16_t seg) {
     return 0;
 }
 
-static int arena_resize(dos *d, uint16_t seg, uint16_t newsize) {
+/* Return a DOS error; on insufficient memory report this block's largest
+ * contiguous size (not the largest unrelated free block). */
+static int arena_resize(dos *d, uint16_t seg, uint16_t newsize, uint16_t *maximum) {
     x86 *c = d->c;
     uint16_t m, sz;
     uint16_t own;
-    if (mcb_of_block(d, seg, &m) != 0) return -1;
+    if (mcb_of_block(d, seg, &m) != 0) return ERR_BADBLK;
     if (mcb_owner(d, m) != d->cur_psp && mcb_owner(d, m) != seg)
-        return -1;                                 /* DOS: caller's PSP */
+        return ERR_BADBLK;                         /* DOS: caller's PSP */
     own = mcb_owner(d, m);
     sz = mcb_size(d, m);
+    if (maximum) *maximum = sz;
     if (newsize == sz) return 0;
     if (newsize < sz) {
         uint16_t rest = (uint16_t)(sz - newsize);
         if (getenv("ROSETTA_I21DBG"))
             fprintf(stderr, "  resize shrink: m=%04x sz=%04x new=%04x rest=%04x\n",
                     m, sz, newsize, rest);
-        if (rest >= 2) {
+        if (rest >= 1) {
             uint8_t osig = x86_read8(c, (uint32_t)m * 16);
             mcb_set(d, m, 'M', own, newsize);
             /* remainder ends where the block ended: keep 'Z' if it was last */
@@ -343,27 +346,25 @@ static int arena_resize(dos *d, uint16_t seg, uint16_t newsize) {
         return 0;
     }
     {
-        uint16_t n = mcb_next(d, m);
-        uint16_t nsz;
-        uint32_t total;
-        if (getenv("ROSETTA_I21DBG"))
-            fprintf(stderr, "  resize grow: m=%04x sz=%04x n=%04x valid=%d owner=%04x nsig=%02x\n",
-                    m, sz, n, mcb_valid(d, n), mcb_owner(d, n),
-                    x86_read8(c, (uint32_t)n * 16));
-        if (!mcb_valid(d, n) || mcb_owner(d, n) != 0) return -1;
-        nsz = mcb_size(d, n);
-        total = (uint32_t)sz + 1 + nsz;
-        if (total < newsize) return -1;
-        {
-            uint8_t nsig = x86_read8(c, (uint32_t)n * 16);
-            if (total - newsize >= 2) {
-                mcb_set(d, m, 'M', own, newsize);
-                mcb_set(d, (uint16_t)(m + newsize + 1), nsig, 0,
-                        (uint16_t)(total - newsize - 1));
-            } else {
-                /* exact merge: ends where the consumed block ended */
-                mcb_set(d, m, nsig, own, (uint16_t)total);
-            }
+        /* MS-DOS coalesces following free blocks even when growth fails. */
+        uint8_t sig = x86_read8(c, (uint32_t)m * 16);
+        while (sig != 'Z') {
+            uint16_t n = mcb_next(d, m);
+            uint32_t total;
+            if (n <= m || !mcb_valid(d, n)) return ERR_MCB;
+            if (mcb_owner(d, n) != 0) break;
+            total = (uint32_t)sz + 1u + mcb_size(d, n);
+            if (total > 0xffffu) return ERR_MCB;
+            sz = (uint16_t)total;
+            sig = x86_read8(c, (uint32_t)n * 16);
+            mcb_set(d, m, sig, own, sz);
+        }
+        if (maximum) *maximum = sz;
+        if (sz < newsize) return ERR_NOMEM;
+        if (sz != newsize) {
+            mcb_set(d, m, 'M', own, newsize);
+            mcb_set(d, (uint16_t)(m + newsize + 1), sig, 0,
+                    (uint16_t)(sz - newsize - 1));
         }
     }
     return 0;
@@ -876,12 +877,14 @@ static int path_parse(dos *d, const char *in, int def_drive, rpath *out) {
         while (*s && *s != '\\' && *s != '/') s++;
         if (*s) *s++ = 0;
     }
+    if (*s) return -1;                 /* too many path components */
     if (nc > 0) {
+        if (strlen(comp[nc - 1]) >= sizeof out->fname) return -1;
         snprintf(out->fname, sizeof out->fname, "%s", comp[nc - 1]);
         nc--;
     }
     {
-        char stack[16][13];
+        char stack[8][13];
         int sp = 0;
         const char *base = out->drive == 0 ? d->cwd[0] : d->cwd[1];
         if (!abs && base[0]) {
@@ -894,13 +897,15 @@ static int path_parse(dos *d, const char *in, int def_drive, rpath *out) {
                 c2 = t;
                 while (*t && *t != '\\') t++;
                 if (*t) *t++ = 0;
-                if (sp < 16) snprintf(stack[sp++], 13, "%.12s", c2);
+                if (sp >= 8 || strlen(c2) >= sizeof stack[0]) return -1;
+                snprintf(stack[sp++], sizeof stack[0], "%s", c2);
             }
         }
         for (i = 0; i < nc; i++) {
             if (!strcmp(comp[i], ".")) continue;
             if (!strcmp(comp[i], "..")) { if (sp > 0) sp--; continue; }
-            if (sp < 16) snprintf(stack[sp++], 13, "%s", comp[i]);
+            if (sp >= 8 || strlen(comp[i]) >= sizeof stack[0]) return -1;
+            snprintf(stack[sp++], sizeof stack[0], "%s", comp[i]);
         }
         out->ncomp = sp;
         for (i = 0; i < sp; i++) {
@@ -924,6 +929,32 @@ static int path_parse(dos *d, const char *in, int def_drive, rpath *out) {
             snprintf(h, sizeof out->host - (size_t)(h - out->host), "%s",
                      out->fname);
         }
+    }
+    return 0;
+}
+
+/* CHDIR treats the final component as a directory too, including . and ...
+ * Normalize before validation so the FAT walker never searches for a
+ * synthetic parent entry and the stored cwd has no dot components. */
+static int path_as_directory(rpath *p) {
+    size_t used = 0;
+    int i;
+    if (!strcmp(p->fname, "..")) {
+        if (p->ncomp > 0) p->ncomp--;
+    } else if (p->fname[0] && strcmp(p->fname, ".")) {
+        if (p->ncomp >= 8) return -1;
+        snprintf(p->comps[p->ncomp++], sizeof p->comps[0], "%s", p->fname);
+    }
+    p->fname[0] = 0;
+    p->host[0] = 0;
+    for (i = 0; i < p->ncomp; i++) {
+        size_t n = strlen(p->comps[i]);
+        /* cwd[] is 80 bytes including its terminator. */
+        if (used + (i != 0) + n >= 80) return -1;
+        if (i) p->host[used++] = '/';
+        memcpy(p->host + used, p->comps[i], n);
+        used += n;
+        p->host[used] = 0;
     }
     return 0;
 }
@@ -1707,17 +1738,15 @@ static void mcb_set_name(dos *d, uint16_t mcb, const char *path) {
     if (i < 8) x86_write8(d->c, p + i, 0);
 }
 
+/* Use a path-aware COMMAND.COM prompt even without AUTOEXEC.BAT. */
 static const char default_env_bytes[] =
-    "PATH=A:\\;C:\\\0COMSPEC=C:\\COMMAND.COM\\0\\0";
-
-static void write_default_env(dos *d, x86 *c, uint16_t seg) {
-    static const char env[] = "PATH=A:\\;C:\\\0COMSPEC=C:\\COMMAND.COM\0\0";
-    pw(c, seg, 0, env, sizeof env);
-}
+    "PATH=A:\\;C:\\\0COMSPEC=C:\\COMMAND.COM\0PROMPT=$P$G\0";
 
 /* Returns env segment (0 on failure). */
-static uint16_t make_env(dos *d, x86 *c, uint16_t child_psp, uint16_t parent_psp) {
-    uint8_t buf[300];
+static uint16_t make_env(dos *d, x86 *c, uint16_t child_psp, uint16_t parent_psp,
+                         const char *path) {
+    uint8_t buf[440];
+    rpath parsed;
     uint32_t n = 0;
     uint16_t eseg = 0;
     uint16_t envparas;
@@ -1734,11 +1763,28 @@ static uint16_t make_env(dos *d, x86 *c, uint16_t child_psp, uint16_t parent_psp
             buf[n++] = b;
             if (b == 0 && n >= 2 && buf[n - 2] == 0) { term = 1; break; }
         }
-        if (!term) n = 0;                      /* malformed -> default below */
-    } else {
-        n = (uint32_t)sizeof default_env_bytes;
+        if (!term) { n = 0; envpsp = 0; }       /* malformed -> default below */
     }
-    if (n == 0) n = (uint32_t)sizeof default_env_bytes;
+    if (!n) {
+        n = (uint32_t)sizeof default_env_bytes;
+        memcpy(buf, default_env_bytes, n);
+    }
+    /* DOS 3+ follows the double NUL with a word count and the full path
+     * of this executable. Runtimes and loaders use it to find companions. */
+    if (path_parse(d, path, d->cur_drive == 2 ? 1 : 0, &parsed) != 0)
+        return 0;
+    if (n + 2 + 3 + strlen(parsed.host) + 1 > sizeof buf) return 0;
+    buf[n++] = 1; buf[n++] = 0;
+    buf[n++] = parsed.drive == 0 ? 'A' : 'C';
+    buf[n++] = ':'; buf[n++] = '\\';
+    {
+        const char *p = parsed.host;
+        while (*p) {
+            unsigned char ch = (unsigned char)*p++;
+            buf[n++] = ch == '/' ? '\\' : (uint8_t)toupper(ch);
+        }
+    }
+    buf[n++] = 0;
     envparas = (uint16_t)((n + 15) / 16);
     if (envparas == 0) envparas = 1;
     if (arena_alloc(d, envparas, &eseg) != 0) return 0;
@@ -1749,12 +1795,10 @@ static uint16_t make_env(dos *d, x86 *c, uint16_t child_psp, uint16_t parent_psp
             mcb_set(d, m, x86_read8(d->c, (uint32_t)m * 16), child_psp,
                     mcb_size(d, m));
     }
-    if (envpsp) {
+    {
         uint32_t i;
         for (i = 0; i < n; i++)
             pw(c, (uint16_t)(eseg + (i >> 4)), (uint16_t)(i & 15), &buf[i], 1);
-    } else {
-        write_default_env(d, c, eseg);
     }
     return eseg;
 }
@@ -1769,8 +1813,8 @@ static void free_env(dos *d, x86 *c, uint16_t child_psp) {
     coalesce(d, m);
 }
 
-/* Paragraphs kept free for the environment block + its MCB: default env
- * is ~60 bytes, inherited env up to 296 bytes (19 paras) + 1 MCB. */
+/* Room for up to 296 bytes of inherited variables, a canonical executable
+ * path, the DOS trailer and the environment MCB. */
 #define ENV_RESERVE 32
 
 /* Set an allocated block's owner to its program (EXEC semantics). */
@@ -1934,7 +1978,7 @@ static int exec_alloc_and_load(dos *d, x86 *c, const char *path,
 
     /* environment (owned by child PSP) */
     if (!parent_psp) parent_psp = psp;          /* initial load: self */
-    env = make_env(d, c, psp, parent_psp);
+    env = make_env(d, c, psp, parent_psp, path);
     if (!env) { if (psp) arena_free(d, psp); return 8; }
 
     /* PSP */
@@ -2807,7 +2851,7 @@ redo:
     case 0x31: { /* TSR */
         uint16_t keep = dx;
         if (keep < 6) keep = 6;
-        (void)arena_resize(d, d->cur_psp, keep);
+        (void)arena_resize(d, d->cur_psp, keep, NULL);
         {
             uint16_t m;
             if (mcb_of_block(d, d->cur_psp, &m) == 0)
@@ -2857,7 +2901,8 @@ redo:
         char path[140];
         rpath p;
         read_gstr(c, c->seg[S_DS], dx, path, sizeof path);
-        if (path_parse(d, path, d->cur_drive == 2 ? 1 : 0, &p) != 0) {
+        if (path_parse(d, path, d->cur_drive == 2 ? 1 : 0, &p) != 0 ||
+            (ah == 0x3B && path_as_directory(&p) != 0)) {
             set_err(d, c, ERR_NOPATH);
             return DOS_OK;
         }
@@ -3246,12 +3291,15 @@ redo:
         if (arena_free(d, c->seg[S_ES]) != 0) { set_err(d, c, ERR_BADBLK); return DOS_OK; }
         set_ok(c);
         return DOS_OK;
-    case 0x4A:
-        if (arena_resize(d, c->seg[S_ES], c->r[R_BX]) != 0) {
+    case 0x4A: {
+        uint16_t maximum = 0;
+        int err = arena_resize(d, c->seg[S_ES], c->r[R_BX], &maximum);
+        if (err) {
+            if (err == ERR_NOMEM) c->r[R_BX] = maximum;
             if (getenv("ROSETTA_I21DBG"))
-                fprintf(stderr, "  SETBLOCK FAIL es=%04x bx=%04x\n",
-                        (unsigned)c->seg[S_ES], (unsigned)c->r[R_BX]);
-            set_err(d, c, ERR_NOMEM);
+                fprintf(stderr, "  SETBLOCK FAIL es=%04x err=%04x bx=%04x\n",
+                        (unsigned)c->seg[S_ES], err, (unsigned)c->r[R_BX]);
+            set_err(d, c, (uint16_t)err);
             return DOS_OK;
         }
         if (getenv("ROSETTA_I21DBG"))
@@ -3259,6 +3307,7 @@ redo:
                     (unsigned)c->seg[S_ES], (unsigned)c->r[R_BX]);
         set_ok(c);
         return DOS_OK;
+    }
 
     /* --- exec / exit --- */
     case 0x4B: {

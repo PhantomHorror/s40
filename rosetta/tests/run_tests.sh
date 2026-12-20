@@ -53,7 +53,7 @@ $CC $CFLAGS -o build/mkfat12 mkfat12.c
 
 echo "== assemble .COM tests =="
 for t in exit0 exit42 int20 arith fileio readkey pspver execp fatrw \
-         conout finds freesp ivec nested sftsafe bcd dosfix overlay shellapi fatbad fatbig fatshort findprob; do
+         conout finds freesp ivec nested sftsafe bcd dosfix overlay shellapi fatbad fatbig fatshort chdir setblock envcheck envpar findprob; do
     as --32 -o build/$t.o asm/$t.s
     ld -m elf_i386 -Ttext=0x100 --oformat binary \
        -o build/$t.com build/$t.o
@@ -161,6 +161,10 @@ python3 prepare_big_fat12.py build/large-fat12.img
 before=$(sha256sum build/large-fat12.img | cut -d' ' -f1)
 run fatbig 0 --aimg build/large-fat12.img
 run fatshort 0 --aimg build/large-fat12.img
+run chdir 0 --aimg build/large-fat12.img
+run setblock 0
+run envcheck 0
+run envpar 0
 after=$(sha256sum build/large-fat12.img | cut -d' ' -f1)
 if [ "$before" != "$after" ]; then echo "FAIL read-only FAT12 image modified"; fail=$((fail+1)); fi
 if python3 ../tools/mkfat12.py build/large-fat12.img --mib 16 >/dev/null 2>&1; then

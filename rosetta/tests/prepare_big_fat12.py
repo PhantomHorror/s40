@@ -28,10 +28,12 @@ with path.open('r+b') as f:
     # A tiny file occupies a whole cluster, with nonzero padding to make
     # reads beyond its declared EOF observable to guest code.
     small_cluster = nclusters + 2
-    pos = small_cluster * 3 // 2
-    word = fat[pos] | (fat[pos + 1] << 8)
-    word = (word & 0x000f) | (0xfff << 4) if small_cluster & 1 else (word & 0xf000) | 0xfff
-    fat[pos:pos + 2] = struct.pack('<H', word)
+    parent_cluster, child_cluster = small_cluster + 1, small_cluster + 2
+    for cluster in (small_cluster, parent_cluster, child_cluster):
+        pos = cluster * 3 // 2
+        word = fat[pos] | (fat[pos + 1] << 8)
+        word = (word & 0x000f) | (0xfff << 4) if cluster & 1 else (word & 0xf000) | 0xfff
+        fat[pos:pos + 2] = struct.pack('<H', word)
     for copy in range(fats):
         f.seek((reserved + copy * fatsz) * 512)
         f.write(fat)
@@ -48,7 +50,21 @@ with path.open('r+b') as f:
     struct.pack_into('<H', small, 26, small_cluster)
     struct.pack_into('<I', small, 28, 7)
     f.write(small)
+    def directory_entry(name, cluster):
+        e = bytearray(32)
+        e[:11] = name
+        e[11] = 0x10
+        struct.pack_into('<H', e, 26, cluster)
+        return e
+    f.write(directory_entry(b'PARENT     ', parent_cluster))
     f.seek(data * 512 + offset)
     f.write(b'BIG-FAT12-OK')
     f.seek((data + (small_cluster - 2) * spc) * 512)
     f.write(b'SHORT\r\n' + b'X' * (cluster_bytes - 7))
+    f.seek((data + (parent_cluster - 2) * spc) * 512)
+    f.write(directory_entry(b'.          ', parent_cluster))
+    f.write(directory_entry(b'..         ', 0))
+    f.write(directory_entry(b'CHILD      ', child_cluster))
+    f.seek((data + (child_cluster - 2) * spc) * 512)
+    f.write(directory_entry(b'.          ', child_cluster))
+    f.write(directory_entry(b'..         ', parent_cluster))

@@ -68,6 +68,9 @@ JAR. `rosetta/tests/build_cmdcom.sh` builds the latter from repository sources.
   defects above apply to the larger image too; do not rely on it for installs
   or anything you cannot discard.** Larger FAT12 images are not necessarily
   compatible with every DOS utility. This is not FAT16 support.
+  The default COMMAND.COM environment displays the current DOS path in the
+  prompt. A: `CD..` and nested paths are covered by host tests, not handset
+  validation; changing the prompt does not repair damaged FAT entries.
   The adapter closes raw firmware handles on normal exit and runtime-managed
   focus/error exits; a power loss or external process kill cannot be guaranteed
   to run cleanup. These paths have not been validated on the handset.
